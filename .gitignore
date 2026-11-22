@@ -1,0 +1,29 @@
+**/.pio/
+**/include/config.h
+
+# Local settings, credentials and certificates
+.env
+.env.*
+!.env.example
+**/secrets.h
+**/secrets.json
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+
+# Generated editor/build files and captured data
+**/.vscode/
+.venv/
+**/__pycache__/
+*.pyc
+*.bin
+*.elf
+*.map
+*.log
+data/
+captures/
+.DS_Store
+Thumbs.db
