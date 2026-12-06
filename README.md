@@ -62,3 +62,22 @@ Gateway data flow: ESP-NOW callback → RX Queue (32) → NodeDataTask → ACK +
 5. ทดสอบ DS หลุด/ข้อมูลค้างให้พัดลม OFF ตรวจ stack ไม่ใกล้หมด ไม่มี watchdog/reset และเก็บ log ต่อเนื่อง ไม่อ้างว่า hardware ผ่านจาก compile อย่างเดียว
 
 E1 มี implementation แล้ว แต่ยังต้องเก็บหลักฐานทดสอบบอร์ดจริง ส่วน E2/E4/E5/E7 ยังมีรายการตรวจและแก้แยกต่างหาก
+
+## LDR interrupt / E2
+
+นำวิธี masked interrupt/deferred debounce จาก collector ที่ใช้งานได้มาใช้กับ Node ระบบหลัก โดยไม่แก้ collector และไม่ใช้ ADC polling ค้นหาการเปิดฝา
+
+`GPIO6 CHANGE → ISR mask ขา + Queue → LidControlTask ตรวจจนระดับนิ่ง 50 ms → ยืนยันสถานะ/นับครั้ง/เวลา → rearm IRQ`
+
+- ISR ไม่มี Serial, ADC, sensor I/O, AI หรือ network และไม่นับทุกขอบที่เด้งเป็นการเปิดฝา
+- ขณะไม่มี IRQ pending ไม่อ่าน GPIO เพื่อค้นหาสถานะใหม่; การอ่าน GPIO ระหว่าง debounce และช่วง read/rearm race เป็น deferred processing ของ IRQ เดิม
+- ขา GPIO18 เป็น raw ADC เพื่อวินิจฉัยเท่านั้น ไม่ได้ใช้ตัดสินฝา; LID_OPEN_LEVEL ปรับตามการต่อวงจร
+- เปิดนานน้อยกว่า LID_DEBOUNCE_MS อาจไม่ถูกนับ ค่าเริ่มต้น 50 ms ปรับได้ใน node/include/config.h
+- IRQ ถูก mask ระหว่าง burst จึงแสดง IRQ bursts ไม่ใช่จำนวนทุกขอบสัญญาณจริง หาก Queue เต็มจะเพิ่ม dropped และ Task กู้การตรวจ/เปิด IRQ กลับ ไม่ปล่อยให้ขาค้างถูก mask
+- เปิดฝาตอนบูต: Opened count เริ่ม 0 ไม่สร้าง event เปิดขึ้นเอง แต่ Open total เริ่มสะสมเวลาที่สังเกตว่าฝาเปิดตั้งแต่เริ่มเฝ้าดู การเปิดที่ยืนยันแต่ละครั้งหลังเริ่มต้นจึงค่อยเพิ่ม count
+- Count/เวลารีเซ็ตเมื่อ Node reboot; เวลานับจากจุดยืนยันหลัง debounce ไม่ใช่การวัดขอบไฟฟ้าด้วย logic analyzer
+- สถานะฝาใช้กฎเดิม: เมื่อยืนยัน OPEN สั่งพัดลม OFF; AI ไม่เกี่ยวข้องกับการตัดสินนี้
+
+สาธิต E2: ปิดฝานิ่ง 2 นาทีแล้ว count ต้องไม่เพิ่ม → เปิดค้างอย่างน้อย 1 s และปิด ทำ 5 รอบ เทียบ count เพิ่ม 5 กับเวลาในวิดีโอ → ทดสอบบูตขณะเปิด (count 0) → ดู IRQ dropped ต้องเป็น 0 ในสภาพปกติ → ทำซ้ำระหว่าง Cloud reconnect และทดสอบปิดฝาในแสงภายนอกหลายระดับ หากระดับ GPIO ไม่ข้าม logic threshold ต้องแก้วงจร/ตำแหน่งรับแสง ไม่ใช่ลด debounce เพื่อกลบปัญหา
+
+Host tests ตรวจ state machine เท่านั้น ไม่ได้พิสูจน์ ISR/registers/ระดับแรงดันจริง ต้อง Upload และเก็บ log บนบอร์ดก่อนสรุป E2 ผ่านการสาธิต
