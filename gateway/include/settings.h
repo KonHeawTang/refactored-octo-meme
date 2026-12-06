@@ -4,3 +4,7 @@
 #else
 #include "config.example.h"
 #endif
+
+#ifndef VEHICLE_DHT_MODEL
+#define VEHICLE_DHT_MODEL DHTesp::DHT11
+#endif
