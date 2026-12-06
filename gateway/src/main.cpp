@@ -12,6 +12,7 @@
 #include <math.h>
 #include <time.h>
 #include "../include/settings.h"
+#include "../include/coldbox_rf_model.h"
 #include "protocol.h"
 
 using namespace ColdBox;
@@ -39,6 +40,16 @@ struct NodeState {
   uint32_t publishedVersion = 0;
   bool online = false;
   bool announced = false;
+
+  // State สำหรับคำนวณ Feature ย้อนหลังให้ Random Forest
+  float tempHistory[30] = {};
+  uint8_t tempHistCount = 0;
+  uint8_t tempHistIdx = 0;
+  float gasSum = 0.0f;
+  uint8_t gasSamples = 0;
+  float gasBaseline = 0.0f;
+  uint8_t currentRisk = 0;
+  uint32_t lastInferUs = 0;
 };
 struct PublishWork {
   uint16_t id = 0;
@@ -49,6 +60,7 @@ struct PublishWork {
   bool fromQueue = false;
   uint8_t backlog = 0;
   uint32_t cloudDrops = 0;
+  uint8_t risk = 0;
 };
 struct VehicleState {
   float tempC = NAN, rh = NAN;
@@ -66,6 +78,60 @@ DHTesp vehicleDht;
 uint32_t lastDht = 0, lastMpu = 0, lastVehicleLog = 0;
 bool lastShock = false;
 bool cloudConfigured = false;
+
+uint8_t updateAndPredictRisk(NodeState &n, const Telemetry &p) {
+  if (!(p.flags & PRODUCT_OK) || !(p.flags & AIR_OK)) {
+    return 1;
+  }
+
+  const float productTempC = p.productCenti / 100.0f;
+  const float boxAirTempC = p.airCenti / 100.0f;
+  const float boxRhPct = p.rhCenti / 100.0f;
+  const float gasRaw = (float)p.gasRaw;
+
+  // เก็บค่าเฉลี่ย 60 วินาทีแรกเป็น baseline ของ MQ-135 ในกล่องนั้น
+  if (n.gasSamples < 60) {
+    n.gasSum += gasRaw;
+    n.gasSamples++;
+    n.gasBaseline = n.gasSum / n.gasSamples;
+  }
+  const float gasRatio = (n.gasBaseline > 1.0f) ? ((gasRaw - n.gasBaseline) / n.gasBaseline) : 0.0f;
+
+  // อัปเดต Ring Buffer อุณหภูมิย้อนหลัง 30 วินาที
+  float oldestTemp = (n.tempHistCount < 30) ? n.tempHistory[0] : n.tempHistory[n.tempHistIdx];
+  if (n.tempHistCount == 0) oldestTemp = productTempC;
+
+  n.tempHistory[n.tempHistIdx] = productTempC;
+  n.tempHistIdx = (n.tempHistIdx + 1) % 30;
+  if (n.tempHistCount < 30) n.tempHistCount++;
+
+  float sumTemp = 0.0f;
+  for (uint8_t i = 0; i < n.tempHistCount; ++i) {
+    sumTemp += n.tempHistory[i];
+  }
+  const float tempRollingMean30s = sumTemp / n.tempHistCount;
+  const float tempDiff30s = (n.tempHistCount == 30) ? (productTempC - oldestTemp) : 0.0f;
+
+  // เรียงลำดับ Feature 8 ตัวในรูปแบบ int16_t ให้ตรงกับ coldbox_rf_model.h
+  int16_t features[8] = {
+    (int16_t)roundf(productTempC),
+    (int16_t)roundf(boxAirTempC),
+    (int16_t)roundf(boxRhPct),
+    (int16_t)roundf(gasRatio),
+    (int16_t)roundf(tempRollingMean30s),
+    (int16_t)roundf(tempDiff30s),
+    (int16_t)((p.flags & LID_OPEN) ? 1 : 0),
+    (int16_t)(p.lidTotalMs / 1000)
+  };
+
+  const int64_t t0 = esp_timer_get_time();
+  const int32_t pred = coldbox_rf_predict(features, 8);
+  n.lastInferUs = (uint32_t)(esp_timer_get_time() - t0);
+
+  if (pred < 0) return 0;
+  if (pred > 2) return 2;
+  return (uint8_t)pred;
+}
 
 void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
   if (!rxQueue || len != sizeof(Telemetry)) return;
@@ -149,8 +215,21 @@ void processRadio() {
     }
     const bool duplicate = n->last.bootId == f.p.bootId &&
                            f.p.seq <= n->last.seq;
+    uint8_t latestRisk = n->currentRisk;
+    uint32_t latestInferUs = n->lastInferUs;
     if (!duplicate) {
+      if (n->last.bootId != f.p.bootId) {
+        n->tempHistCount = 0;
+        n->tempHistIdx = 0;
+        n->gasSum = 0.0f;
+        n->gasSamples = 0;
+        n->gasBaseline = 0.0f;
+      }
       n->last = f.p;
+      n->currentRisk = updateAndPredictRisk(*n, f.p);
+      latestRisk = n->currentRisk;
+      latestInferUs = n->lastInferUs;
+
       if (n->pendingCount == CLOUD_QUEUE_CAPACITY) {
         n->pendingHead = (n->pendingHead + 1) % CLOUD_QUEUE_CAPACITY;
         --n->pendingCount;
@@ -165,18 +244,20 @@ void processRadio() {
       n->online = true;
       ++n->version;
     } else if (f.p.seq == n->last.seq) {
-      // A lost ACK must not make a live node appear offline.
       n->receivedMs = millis();
     }
     xSemaphoreGive(stateMutex);
     sendAck(f.mac, f.p);
     if (!duplicate && f.p.seq % 8 == 1)
-      Serial.printf("RX node=%u seq=%lu near=%.2f fan=%d | Lid=%s | Opened count=%lu | Open total=%lu.%03lus (node since boot)\n",
-                    f.p.nodeId, (unsigned long)f.p.seq, f.p.productCenti / 100.0f,
-                    !!(f.p.flags & FAN_ON), f.p.flags & LID_OPEN ? "OPEN" : "CLOSED",
-                    (unsigned long)f.p.lidCount,
-                    (unsigned long)(f.p.lidTotalMs / 1000),
-                    (unsigned long)(f.p.lidTotalMs % 1000));
+      Serial.printf(
+          "RX node=%u seq=%lu near=%.2f fan=%d rf_risk=%u infer_us=%lu"
+          " | Lid=%s | Opened count=%lu | Open total=%lu.%03lus (node since boot)\n",
+          f.p.nodeId, (unsigned long)f.p.seq, f.p.productCenti / 100.0f,
+          !!(f.p.flags & FAN_ON), (unsigned)latestRisk, (unsigned long)latestInferUs,
+          (f.p.flags & LID_OPEN) ? "OPEN" : "CLOSED",
+          (unsigned long)f.p.lidCount,
+          (unsigned long)(f.p.lidTotalMs / 1000),
+          (unsigned long)(f.p.lidTotalMs % 1000));
   }
 }
 
@@ -247,13 +328,6 @@ void readVehicle(uint32_t now) {
   }
 }
 
-uint8_t demoRisk(const Telemetry &p) {
-  if (!(p.flags & PRODUCT_OK) || !(p.flags & AIR_OK)) return 1;
-  if (p.productCenti >= 800 || p.gasRaw >= 2500) return 2;
-  if (p.productCenti >= 600 || (p.flags & LID_OPEN)) return 1;
-  return 0;
-}
-
 void numberOrNull(char *out, size_t size, bool ok, float value, int decimals) {
   if (ok) snprintf(out, size, "%.*f", decimals, value);
   else snprintf(out, size, "null");
@@ -279,13 +353,13 @@ bool publishNode(const PublishWork &n) {
     "\"box_air_temp_c\":%s,\"box_rh_pct\":%s,\"gas_raw\":%u,"
     "\"lid_open\":%s,\"lid_open_count\":%lu,\"lid_open_total_ms\":%lu,"
     "\"sample_uptime_ms\":%lu,\"sensor_ok\":%s,\"risk\":%u,"
-    "\"risk_source\":\"rule_demo\",\"fan_on\":%s,\"online\":%s,"
+    "\"risk_source\":\"rf_mcu\",\"fan_on\":%s,\"online\":%s,"
     "\"cloud_backlog\":%u,\"cloud_dropped\":%lu}]}",
     name, (unsigned long)p.seq, near, air, rh, p.gasRaw,
     p.flags & LID_OPEN ? "true" : "false", (unsigned long)p.lidCount,
     (unsigned long)p.lidTotalMs, (unsigned long)p.uptimeMs,
     (p.flags & (PRODUCT_OK | AIR_OK)) == (PRODUCT_OK | AIR_OK) ? "true" : "false",
-    demoRisk(p), p.flags & FAN_ON ? "true" : "false",
+    n.risk, p.flags & FAN_ON ? "true" : "false",
     n.online ? "true" : "false", n.backlog,
     (unsigned long)n.cloudDrops);
   if (length <= 0 || length >= (int)sizeof(payload)) return false;
@@ -357,7 +431,6 @@ void cloudTask(void *) {
         if (now - lastPublish >= CLOUD_PERIOD_MS) {
           lastPublish = now;
           for (size_t i = 0; i < MAX_NODES && tb.connected(); ++i) {
-            // One reading per node per second normally; two during catch-up.
             for (uint8_t burst = 0; burst < 2 && tb.connected(); ++burst) {
               PublishWork work;
               xSemaphoreTake(stateMutex, portMAX_DELAY);
@@ -370,6 +443,7 @@ void cloudTask(void *) {
                 work.announced = n.announced;
                 work.backlog = n.pendingCount;
                 work.cloudDrops = n.cloudDrops;
+                work.risk = n.currentRisk;
                 work.fromQueue = n.pendingCount > 0;
                 work.reading = work.fromQueue ? n.pending[n.pendingHead] : n.last;
               }
