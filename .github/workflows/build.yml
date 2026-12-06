@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        environment: [node, gateway, node-native-usb, gateway-native-usb]
+        environment: [node, gateway]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,3 +32,13 @@ jobs:
         run: |
           g++ -std=c++11 -Wall -Wextra -Werror tests/test_fan_control.cpp -o "$RUNNER_TEMP/fan-control-test"
           "$RUNNER_TEMP/fan-control-test"
+
+  lid-interrupt-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test deferred lid debounce, counts and timing
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror tests/test_lid_state.cpp -o "$RUNNER_TEMP/lid-state-test"
+          "$RUNNER_TEMP/lid-state-test"

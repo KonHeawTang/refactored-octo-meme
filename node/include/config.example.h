@@ -22,3 +22,5 @@
 #define FAN_T_OFF_C 25.0f
 #define FAN_HOLD_MS 3000u
 #define SENSOR_STALE_MS 3000u
+
+#define LID_DEBOUNCE_MS 50u
