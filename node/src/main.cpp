@@ -50,7 +50,7 @@ uint32_t bootId = 0, nextSeq = 0, dropped = 0;
 uint32_t lastTx = 0, nextRetry = 0;
 uint32_t lastAckMs = 0, lastChannelHopMs = 0;
 uint8_t activeChannel = ESPNOW_CHANNEL;
-bool linkSeen = false;
+bool linkSeen = false, gatewayBusy = false;
 LidState lidState;
 portMUX_TYPE lidIrqLock = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t lidIrqBursts = 0, lidIrqDrops = 0;
@@ -73,7 +73,7 @@ struct SensorReading {
   uint32_t atMs = 0;
 };
 struct LinkStatus {
-  bool connected = false;
+  bool connected = false, busy = false;
   uint16_t queued = 0;
   uint32_t dropped = 0;
 };
@@ -107,7 +107,7 @@ void printSensorReport(const Report &r) {
   Serial.printf("Lid=%s | Fan cmd=%s%s | Gateway=%s | Queue=%u/%u | Dropped=%lu\n",
       p.flags & LID_OPEN ? "OPEN" : "CLOSED", p.flags & FAN_ON ? "ON" : "OFF",
       FAN_OUTPUT_ENABLED ? "" : " (output disabled)",
-      !radioReady ? "NOT READY" : r.link.connected ? "CONNECTED" : "SEARCHING",
+      !radioReady ? "NOT READY" : r.link.connected ? (r.link.busy ? "BUSY" : "CONNECTED") : "SEARCHING",
       r.link.queued, (unsigned)QUEUE_CAPACITY,
       (unsigned long)(r.link.dropped + r.producerDrops));
   Serial.printf("Opened count=%lu | Open total=%lu.%03lus (since boot) | IRQ bursts=%lu dropped=%lu\n",
@@ -258,7 +258,7 @@ void lidControlTask(void *) {
       Telemetry p = {};
       p.magic = DATA_MAGIC; p.version = VERSION; p.projectTag = PROJECT_TAG;
       p.nodeId = NODE_ID; p.bootId = bootId; p.seq = ++nextSeq;
-      p.uptimeMs = now;
+      p.uptimeMs = now; p.sentUptimeMs = now; p.nodeDropped = producerDrops;
       p.productCenti = productOk ? centi(latest.nearC) : MISSING_CENTI;
       p.airCenti = fresh && latest.airOk ? centi(latest.airC) : MISSING_CENTI;
       p.rhCenti = fresh && latest.airOk ? (uint16_t)lroundf(latest.rh * 100.0f) : 0;
@@ -333,15 +333,23 @@ void communication(uint32_t now) {
   while (xQueueReceive(ackEvents, &ack, 0) == pdTRUE) {
     if (!count || ack.magic != ACK_MAGIC || ack.version != VERSION ||
         ack.projectTag != PROJECT_TAG || ack.nodeId != NODE_ID ||
-        ack.bootId != bootId || !valid(ack)) continue;
+        ack.bootId != bootId || ack.status > ACK_BUSY || !valid(ack)) continue;
     const uint32_t seq = samples[head].seq;
     if (ack.seq != seq) continue;
-    lastAckSeq = seq;
-    if (LOG_RADIO_VERBOSE) Serial.printf("ACK seq=%lu remaining=%u\n", (unsigned long)seq,
-                  (unsigned)(count - 1));
     if (!linkSeen) Serial.printf("Gateway found on channel=%u\n", activeChannel);
     linkSeen = true;
     lastAckMs = now;
+    gatewayBusy = ack.status == ACK_BUSY;
+    if (gatewayBusy) {
+      // A response proves radio connectivity, but NOT acceptance of this sample.
+      waitingAck = false;
+      sendAttempts = 0;
+      nextRetry = now + 1000;
+      continue;
+    }
+    lastAckSeq = seq;
+    if (LOG_RADIO_VERBOSE) Serial.printf("ACK seq=%lu remaining=%u\n", (unsigned long)seq,
+                  (unsigned)(count - 1));
     popHead();
   }
   scanForGateway(now);
@@ -354,7 +362,10 @@ void communication(uint32_t now) {
     if (LOG_RADIO_VERBOSE) Serial.printf("No ACK seq=%lu; retry later\n", (unsigned long)samples[head].seq);
     return;
   }
-  const Telemetry &p = samples[head];
+  Telemetry p = samples[head];
+  p.sentUptimeMs = millis();
+  p.nodeDropped += dropped;
+  seal(p);
   const esp_err_t result = esp_now_send(gatewayMac,
       reinterpret_cast<const uint8_t *>(&p), sizeof(p));
   ++sendAttempts;
@@ -375,6 +386,7 @@ void communicationTask(void *) {
     if (radioReady) communication(millis());
     LinkStatus link;
     link.connected = radioReady && linkSeen && millis() - lastAckMs < LINK_LOST_MS;
+    link.busy = gatewayBusy;
     link.queued = count; link.dropped = dropped;
     xQueueOverwrite(linkQueue, &link);
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
@@ -384,6 +396,7 @@ void communicationTask(void *) {
 void setup() {
   Serial.begin(115200);
   delay(500);
+  Serial.printf("Protocol v%u: data=%uB ack=%uB\n", VERSION, (unsigned)sizeof(Telemetry), (unsigned)sizeof(Ack));
   pinMode(LID_PIN, INPUT); // External 10k pull-up: 3.3V -> 10k -> junction -> LDR -> GND.
   pinMode(LDR_ADC_PIN, INPUT);
   analogReadResolution(12);

@@ -47,7 +47,7 @@ Priority ตัวเลขสูงทำงานก่อนเมื่อ�
 
 Node data flow: SensorTask → latest-value Queue (1) → LidControlTask → outgoing Queue (4) → CommunicationTask → ring buffer (16) → ESP-NOW; LDR ISR → event Queue (8) → LidControlTask. ACK callback → ACK Queue (8) → CommunicationTask. Status/report ใช้ latest-value Queue ขนาด 1; LogTask ช้าไม่ขวางการควบคุม ข้อมูลรายงานที่ยังไม่ได้แสดงอาจถูกแทนที่ ส่วน outgoing Queue เต็มจะเพิ่ม Dropped
 
-Gateway data flow: ESP-NOW callback → RX Queue (32) → NodeDataTask → ACK + AI Queue (32) → AITask. Pending samples แยกต่อ Node (32) และ vehicle snapshot ใช้ state mutex เฉพาะช่วงสั้น; ไม่มี network/sensor I/O หรือ inference ใน mutex. AI Queue เต็มยัง ACK ข้อมูลที่รับเก็บแล้ว โดย sample นั้นมี risk unavailable; ไม่รายงานเป็นปกติ ผล AI ผูกกับ boot/seq ของ sample และไม่เขียนทับผลล่าสุดจากคนละ sample
+Gateway data flow: ESP-NOW callback → RX Queue (32) → NodeDataTask → ACK + AI Queue (32) → AITask. Pending samples แยกต่อ Node (64) และ vehicle snapshot ใช้ state mutex เฉพาะช่วงสั้น; ไม่มี network/sensor I/O หรือ inference ใน mutex. AI Queue เต็มยัง ACK ข้อมูลที่รับเก็บแล้ว โดย sample นั้นมี risk unavailable; ไม่รายงานเป็นปกติ ผล AI ผูกกับ boot/seq ของ sample และไม่เขียนทับผลล่าสุดจากคนละ sample
 
 ### กฎพัดลมสำหรับ prototype อุณหภูมิห้อง
 
@@ -81,3 +81,80 @@ E1 มี implementation แล้ว แต่ยังต้องเก็บ
 สาธิต E2: ปิดฝานิ่ง 2 นาทีแล้ว count ต้องไม่เพิ่ม → เปิดค้างอย่างน้อย 1 s และปิด ทำ 5 รอบ เทียบ count เพิ่ม 5 กับเวลาในวิดีโอ → ทดสอบบูตขณะเปิด (count 0) → ดู IRQ dropped ต้องเป็น 0 ในสภาพปกติ → ทำซ้ำระหว่าง Cloud reconnect และทดสอบปิดฝาในแสงภายนอกหลายระดับ หากระดับ GPIO ไม่ข้าม logic threshold ต้องแก้วงจร/ตำแหน่งรับแสง ไม่ใช่ลด debounce เพื่อกลบปัญหา
 
 Host tests ตรวจ state machine เท่านั้น ไม่ได้พิสูจน์ ISR/registers/ระดับแรงดันจริง ต้อง Upload และเก็บ log บนบอร์ดก่อนสรุป E2 ผ่านการสาธิต
+
+## Reliable delivery / E4 (protocol v2)
+
+ต้อง Upload Node และ Gateway พร้อมกัน: v2 ใช้ Telemetry 48 bytes และ ACK 20 bytes ฝั่งเก่า v1 จะถูกปฏิเสธอย่างชัดเจน ไม่ใช่เงียบ ๆ อ่าน struct ผิด ห้ามอ้างว่าผ่านการสาธิตจาก host tests/build เพียงอย่างเดียว
+
+### ACK และ buffer
+
+- Node ใช้ seq เดิมและ sample snapshot เดิมเมื่อ retry; สำเนาส่งอัปเดต sentUptimeMs, nodeDropped และ CRC ทุกครั้ง รอ ACK 500 ms สูงสุด 4 attempts ต่อรอบก่อนพัก 5 s การค้นหา channel อาจเริ่มรอบส่งใหม่เมื่อเปลี่ยน channel
+- ACK_ACCEPTED หมายถึง Gateway รับไว้ใน RAM หรือเป็น sample ซ้ำที่เคยรับแล้ว ไม่ได้หมายถึง Cloud เก็บแล้ว; ACK_BUSY หมายถึงยังไม่รับ Node ต้องคงหัวคิวและรอ 1 s ไม่สแกน channel เพียงเพราะ buffer เต็ม
+- Gateway คิวข้อมูล 64 samples ต่อ Node สูงสุด registry 16 Node; คิวเต็มไม่ทิ้งข้อมูลที่เคย ACK แล้ว แต่ตอบ BUSY retry ของ sample ล่าสุดที่เคยรับยัง ACK ได้แม้คิวเต็ม ส่วน seq ที่เก่ากว่านั้นจะไม่ถูกเพิ่มคิวและไม่ ACK ว่ารับแล้วหากยืนยันไม่ได้
+- Node ยังมี buffer 16 samples และ outgoing Queue 4; เกินความจุ Node ทิ้งเก่าสุดที่ยังไม่ ACK พร้อมเพิ่ม Dropped และส่ง node_dropped_total ขึ้น Cloud จึงไม่มีการรับประกัน zero loss เมื่อขาดเน็ตนานไม่จำกัด ที่ 1 Hz คิว Gateway ว่างเริ่มต้นรองรับประมาณ 64 s ต่อ Node ก่อน backpressure โดยความจุจริงขึ้นกับ backlog เดิม
+- Gateway dedup ด้วย node/MAC + boot/seq และจำ boot เก่า 4 รอบเพื่อกัน packet เก่าย้อนกลับมาทับสถานะ boot ล่าสุด ไม่ใช่การป้องกัน replay ทาง cryptography
+- Gateway เก็บสภาพรถย้อนหลังอีก 64 samples ที่ประมาณ 1 Hz เต็มแล้วปฏิเสธ sample รถใหม่และเพิ่ม vehicle_dropped; shock count ล่าสุดยังคงอยู่ในสถานะรถ
+- ทุกคิวเป็น RAM ไฟดับ/รีเซ็ต Gateway ข้อมูลที่ยังไม่ถึง broker หาย ไม่มี SD/flash journal และหลัง Gateway reboot ประวัติ dedup เดิมหาย
+
+### MQTT และเวลา
+
+ใช้ 256dpi/MQTT 2.5.2 บน WiFiClientSecure เดิม ส่ง QoS 1 แบบรอ matching broker PUBACK แล้วจึงลบหัวคิว หากล้มเหลวยังคง sample ไว้และ reconnect ทุกงานนี้อยู่ CloudTask core 0 priority ต่ำ ไม่ถือ mutex ระหว่างรอเครือข่าย
+
+Node ไม่ได้มี RTC/NTP ของตัวเอง: Gateway ประมาณเวลาสร้าง snapshot ด้วย `received_gateway_monotonic_ms − uint32(sentUptimeMs − uptimeMs)` แล้วแปลงผ่าน UTC anchor หลัง NTP พร้อม `timestamp_estimated=true` อายุจาก Node รวมเวลารอคิว/retry และรองรับ uptime wrap ภายในช่วงอายุ packet ที่ยอมรับ 24 h มีความคลาดเคลื่อนจาก ESP-NOW latency/NTP/clock drift จึงไม่ใช่ UTC ที่สอบเทียบจาก Node
+
+ถ้า Gateway ยังไม่ได้ sync NTP จะเก็บ monotonic timestamps ไว้และยังไม่ส่ง TLS เมื่อ sync แล้วค่อยคำนวณ ts รวม sample ที่เกิดก่อน Gateway boot ได้ Timestamp ของแต่ละ sample ถูกตรึงก่อนส่งครั้งแรก retry หลัง reconnect ใช้ ts เดิม
+
+Sample payload ใช้ Gateway API `{device:[{ts:unix_ms,values:{...}}]}`; สถานะ online/backlog ส่งแยกด้วยเวลาปัจจุบัน ไม่เอาสถานะปัจจุบันไปปนเวลาเก็บข้อมูลย้อนหลัง และผล AI ถูกผูกกับ boot/seq ของ sample เดิม รอ AI สูงสุด 500 ms ก่อนอนุญาตส่ง unavailable
+
+QoS 1 เป็น at-least-once ถึง broker: หาก PUBACK หาย อาจส่งซ้ำได้ ไม่ใช่ exactly-once และไม่ใช่ใบรับรองว่า ThingsBoard rule chain/database/dashboard ประมวลผลเสร็จแล้ว ต้องตรวจข้อมูลปลายทางจริงด้วย boot_id/seq/ts
+
+### สาธิต E4
+
+1. ใช้ 2 Node IDs ต่างกันและ protocol v2 ทั้งหมด เก็บ seq/boot_id/ts จาก ThingsBoard ก่อนทดสอบ
+2. ปิดเฉพาะทางออก Internet 30 s โดยคง AP/Wi-Fi ไว้: Sensor/พัดลม/ACK ต้องทำงานต่อ cloud_backlog เพิ่ม แล้วเปิด Internet ตรวจ backlog ลดและ boot/seq ที่รับไว้ถูกส่งย้อนหลัง ts ต้องเป็นช่วงที่เกิดจริง ไม่ใช่เวลา reconnect ทั้งหมด
+3. ปิด Gateway ชั่วคราวเพื่อสาธิต ACK timeout/retry และ Node buffer ต้องแยกจากการตัด Internet และไม่อ้างว่าข้อมูล RAM ที่ Gateway รับไว้ก่อนปิดจะรอดไฟดับ
+4. ทดสอบเกินความจุ: Gateway หยุดรับใหม่ด้วย BUSY ไม่เอาข้อมูลหัวคิวที่ ACK แล้วออกเอง; Node ที่เต็มแสดง Dropped และตรวจ node_dropped_total หลังกลับมา
+5. ตัดเครือข่ายขณะ publish/PUBACK: หัวคิวต้องคงเดิมจนยืนยันได้ อาจมี duplicate ถึง broker ตรวจด้วย identity ไม่ใช่นับจำนวนข้อความอย่างเดียว
+6. บูต Node ใหม่ seq เริ่มใหม่แต่ boot_id ต้องเปลี่ยน ทดสอบ 2 Node พร้อมกัน ไม่ให้ state/AI/ข้อมูลย้อนหลังปนกัน
+
+Host tests ตรวจ CRC, layouts, dedup, queue overflow/backpressure, simulated PUBACK confirmation และการคำนวณเวลา ไม่ได้แทนการทดสอบ broker/TLS/ThingsBoard จริง เก็บ screenshot/log ของแต่ละกรณีก่อนสรุป E4 ผ่าน
+
+อ้างอิง: https://github.com/256dpi/arduino-mqtt/tree/v2.5.2 และ https://thingsboard.io/docs/reference/gateway-mqtt-api/
+
+## Cloud security / E5
+
+Gateway ใช้ MQTT บน WiFiClientSecure ตรวจ CA และ hostname ของ TB_MQTT_HOST โดย SDK ที่ติดตั้งเรียก mbedtls_ssl_set_hostname และ VERIFY_REQUIRED เมื่อใช้ setCACert ไม่มี setInsecure หรือ plaintext fallback ไม่ต้องใส่ private key ของเซิร์ฟเวอร์ลง ESP32
+
+ก่อนเปิด Cloud ตรวจ PROJECT_ID (1–32 ตัวอักษรอังกฤษ/ตัวเลข/_/-), SSID/password, host, port, token (ASCII ไม่มีช่องว่าง 1–256 ตัว) และ PEM ที่ไม่ใช่ placeholder/private key จากนั้น parse X.509 ด้วย mbedTLS จริง หากไม่ผ่านปิดเฉพาะ Cloud และยังเริ่ม ESP-NOW/AI/เซนเซอร์ได้ การ parse ผ่านยังไม่ใช่การรับรอง trust/วันหมดอายุ/hostname ซึ่งตรวจตอน TLS handshake
+
+รอ SNTP callback ยืนยันเวลาในการบูตรอบนี้ผ่าน EventGroup ก่อน TLS และก่อนสร้าง UTC anchor สำหรับส่งย้อนหลัง ไม่ใช้แค่ค่า time() ที่ดูเหมือนเป็นปีปัจจุบัน หาก NTP ไม่มาไม่ลดระดับความปลอดภัย Local tasks ยังทำงานและ buffer มีขีดจำกัดตาม E4 SNTP เองยังไม่ใช่แหล่งเวลาที่พิสูจน์ตัวตนด้วย cryptography
+
+Log แสดงเฉพาะชื่อขั้นตอนและ error codes ไม่พิมพ์ SSID/password/token/PEM; MQTT token ผิดเป็นคนละกรณีกับ TLS certificate ผิด ทดสอบต้องใช้ token ที่มีรูปแบบถูกแต่ไม่ใช่ credential จริง ไม่ใช่ placeholder ที่โดน config validator บล็อกตั้งแต่ต้น
+
+### Secrets
+
+ใส่ค่าจริงใน gateway/include/config.h ที่ถูก ignore และแชร์เฉพาะ config.example.h ไฟล์ .env, secrets และ private-key/certificate files ถูก ignore มี Gitleaks workflow ตรวจประวัติ Git และ CI guard ตรวจไม่ให้ local config/key files ถูกติดตาม การ ignore ไม่ลบ secret ที่เคย commit: ถ้าเคยรั่วต้อง rotate ที่เซิร์ฟเวอร์และจัดการ Git history แยก ไม่ได้ทำ auto-rotation ให้
+
+Credential ยังถูกฝังใน firmware ที่ flash ลงบอร์ด ไม่ใช่ encrypted secret vault และยังไม่ได้เปิด Secure Boot/Flash Encryption การผ่าน E5 transport security ไม่ได้แปลว่าระบบ production hardened ครบทุกด้าน
+
+### เครื่องมือตรวจจาก Windows (ไม่ publish telemetry)
+
+ใช้ Python มาตรฐาน ไม่ต้องติดตั้งแพ็กเกจเพิ่ม เปิด PowerShell ที่ root repo:
+
+```powershell
+py tools/check_cloud_tls.py --host mqtt-test.aimlxv.dev --port 8883 --ca "C:/path/to/fullchain.pem" --negative-tests
+```
+
+เครื่องมือให้กรอก token แบบซ่อนข้อความ หรืออ่านจาก environment TB_ACCESS_TOKEN หากตั้งไว้ ไม่รับ token ผ่าน command-line argument และไม่บันทึก token ลงไฟล์ รันในช่วงทดสอบที่ยอมให้ Gateway reconnect ได้ เผื่อเซิร์ฟเวอร์จำกัดจำนวน sessions ต่อ device
+
+ผลที่ต้องเห็น: TLS/hostname ถูกต้องผ่าน → credential จริง CONNACK 0 → empty trust store ถูกปฏิเสธ → hostname ผิดถูกปฏิเสธด้วยเหตุ hostname → credential สุ่มผิด CONNACK 4/5 หาก TCP ล่ม/timeout/เซิร์ฟเวอร์ปิดโดยไม่มีเหตุผล จะรายงาน FAIL/INCONCLUSIVE ไม่อ้างว่าผ่านการปฏิเสธ auth แล้ว
+
+### หลักฐานบนบอร์ดสำหรับ E5
+
+1. Config จริง/CA ถูก: เห็น `[E5] SNTP confirmed` แล้ว `TB connected` และ telemetry ใน ThingsBoard
+2. ใช้ CA PEM ที่ parse ได้แต่ไม่เกี่ยวกับเซิร์ฟเวอร์: ต้อง TLS ล้มเหลว ไม่มีการ connect แบบ insecure ตามมา อย่านับแค่ PEM ขาดเป็นหลักฐานทดสอบ peer verification
+3. คืน CA ถูกแล้วใส่ token ทดสอบที่รูปแบบถูกแต่ credential ผิด: TLS ต้องไปถึง MQTT แล้ว CONNACK ปฏิเสธ ไม่มี publish สำเร็จ
+4. ปิดการเข้าถึง NTP ก่อนบูต: ต้องเห็น Waiting for SNTP และไม่เริ่ม TLS; local sensing/fan/ESP-NOW ทำงานต่อ คำนึงถึง buffer จำกัดของ E4
+5. คืนค่าจริง ทดสอบ reconnect เก็บ log เฉพาะ error/status ห้ามถ่าย secret ใน config/Terminal ลงหลักฐาน
+
+Host tests/เครื่องมือ Windows ไม่ใช่หลักฐานว่า ESP32 ผ่านทุกกรณีจริง ต้อง Upload Gateway และทำรายการบนบอร์ดก่อนสรุป E5 สาธิตผ่าน
