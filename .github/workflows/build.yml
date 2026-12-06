@@ -52,3 +52,23 @@ jobs:
         run: |
           g++ -std=c++11 -Wall -Wextra -Werror tests/test_delivery.cpp -o "$RUNNER_TEMP/delivery-test"
           "$RUNNER_TEMP/delivery-test"
+
+  cloud-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test cloud configuration and time policy
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror tests/test_cloud_security.cpp -o "$RUNNER_TEMP/cloud-security-test"
+          "$RUNNER_TEMP/cloud-security-test"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test authentication probe, local TLS and repository guards (no real secrets)
+        env:
+          E5_TLS_FIXTURE_DIR: ${{ runner.temp }}/e5-local-tls
+        run: |
+          mkdir -p "$E5_TLS_FIXTURE_DIR"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$E5_TLS_FIXTURE_DIR/key.pem" -out "$E5_TLS_FIXTURE_DIR/cert.pem" -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost > "$E5_TLS_FIXTURE_DIR/openssl.log" 2>&1
+          python -m unittest discover -s tests -p "test_cloud_probe*.py" -v

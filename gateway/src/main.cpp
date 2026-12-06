@@ -3,6 +3,9 @@
 #include <WiFiClientSecure.h>
 #include <MQTT.h>
 #include <sys/time.h>
+#include <esp_sntp.h>
+#include <mbedtls/x509_crt.h>
+#include <freertos/event_groups.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
@@ -17,6 +20,7 @@
 #include "protocol.h"
 #include "rtos_tasks.h"
 #include "delivery.h"
+#include "cloud_security.h"
 #ifndef VEHICLE_DHT_MODEL
 #define VEHICLE_DHT_MODEL DHTesp::DHT11
 #endif
@@ -104,6 +108,24 @@ DHTesp vehicleDht;
 uint32_t lastDht = 0, lastMpu = 0, lastVehicleLog = 0;
 bool lastShock = false;
 bool cloudConfigured = false;
+
+EventGroupHandle_t cloudEvents = nullptr;
+constexpr EventBits_t TIME_SYNCED = BIT0;
+
+void onTimeSynchronized(struct timeval *value) {
+  if (cloudEvents && value && value->tv_sec >= 1700000000)
+    xEventGroupSetBits(cloudEvents, TIME_SYNCED);
+}
+
+bool validCaCertificate(const char *pem) {
+  mbedtls_x509_crt parsed;
+  mbedtls_x509_crt_init(&parsed);
+  const int result = mbedtls_x509_crt_parse(&parsed,
+      reinterpret_cast<const unsigned char *>(pem), strlen(pem) + 1);
+  const bool valid = result == 0 && parsed.raw.p != nullptr;
+  mbedtls_x509_crt_free(&parsed);
+  return valid; // Trust, validity dates and hostname are checked during TLS handshake.
+}
 
 uint8_t updateAndPredictRisk(AiHistory &n, const Telemetry &p) {
   n.lastInferUs = 0;
@@ -464,7 +486,7 @@ bool publishGatewayStatus() {
 }
 
 void cloudTask(void *) {
-  uint32_t lastAttempt = 0, lastPublish = 0;
+  uint32_t lastAttempt = 0, lastPublish = 0, lastTimeWarning = 0;
   bool clockStarted = false;
   for (;;) {
     const uint32_t now = millis();
@@ -472,14 +494,20 @@ void cloudTask(void *) {
       if (now - lastAttempt >= MQTT_RETRY_MS) { lastAttempt = now; WiFi.reconnect(); }
     } else {
       if (!clockStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); clockStarted = true; }
-      if (!epochAnchor.ready) {
-        timeval wall = {};
-        gettimeofday(&wall, nullptr);
-        if (epochAnchor.initialize((int64_t)wall.tv_sec * 1000 + wall.tv_usec / 1000,
-                                   esp_timer_get_time() / 1000))
-          Serial.println("Clock synchronized; queued sample times can now be reconstructed");
+      timeval wall = {};
+      gettimeofday(&wall, nullptr);
+      const int64_t unixNowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_usec / 1000;
+      const bool timeReady = cloudTimeReady((xEventGroupGetBits(cloudEvents) & TIME_SYNCED) != 0, unixNowMs);
+      if (!timeReady) {
+        if (tb.connected()) { tb.disconnect(); secureClient.stop(); }
+        if (cloudConfigured && now - lastTimeWarning >= 15000) {
+          lastTimeWarning = now;
+          Serial.println("[E5] Waiting for SNTP: TLS blocked; local collection continues");
+        }
+      } else if (epochAnchor.initialize(unixNowMs, esp_timer_get_time() / 1000)) {
+        Serial.println("[E5] SNTP confirmed; certificate time checks enabled");
       }
-      if (cloudConfigured && epochAnchor.ready && !tb.connected() && now - lastAttempt >= MQTT_RETRY_MS) {
+      if (cloudConfigured && timeReady && !tb.connected() && now - lastAttempt >= MQTT_RETRY_MS) {
         lastAttempt = now;
         char clientId[40];
         snprintf(clientId, sizeof(clientId), "cb-gw-%08lx", (unsigned long)esp_random());
@@ -488,7 +516,14 @@ void cloudTask(void *) {
           xSemaphoreTake(stateMutex, portMAX_DELAY);
           for (auto &n : nodes) n.announced = false;
           xSemaphoreGive(stateMutex);
-        } else Serial.printf("TB connect failed error=%d return_code=%d\n", (int)tb.lastError(), (int)tb.returnCode());
+        } else {
+          char tlsText[96] = {}; // SDK requires a non-null buffer; contents are never logged.
+          const int tlsError = secureClient.lastError(tlsText, sizeof(tlsText));
+          const int code = (int)tb.returnCode();
+          const char *stage = tlsError < 0 ? "TLS/transport" : (code == 4 || code == 5) ? "MQTT authentication" : "MQTT/transport";
+          Serial.printf("[E5] %s failed: tls=%d mqtt=%d connack=%d (credentials redacted)\n",
+              stage, tlsError, (int)tb.lastError(), code);
+        }
       }
       if (tb.connected()) {
         tb.loop();
@@ -647,10 +682,17 @@ void setup() {
   rxQueue = xQueueCreate(32, sizeof(RxFrame));
   aiQueue = xQueueCreate(32, sizeof(AiWork));
   if (!stateMutex || !rxQueue || !aiQueue) { Serial.println("Queue/mutex allocation failed"); return; }
-  cloudConfigured = strcmp(WIFI_SSID, "YOUR_2_4_GHZ_WIFI") != 0 &&
-                    strcmp(TB_ACCESS_TOKEN, "PASTE_GATEWAY_DEVICE_TOKEN") != 0 &&
-                    strstr(TB_CA_PEM, "-----BEGIN CERTIFICATE-----") &&
-                    !strstr(TB_CA_PEM, "PASTE_PUBLIC_");
+  cloudEvents = xEventGroupCreate();
+  if (!cloudEvents) abort();
+  const CloudConfigError configError = validateCloudConfig(PROJECT_ID, WIFI_SSID, WIFI_PASSWORD,
+      TB_MQTT_HOST, TB_MQTT_PORT, TB_ACCESS_TOKEN, TB_CA_PEM);
+  cloudConfigured = configError == CloudConfigError::None;
+  if (!cloudConfigured) Serial.printf("[E5] Cloud blocked: %s\n", cloudConfigReason(configError));
+  else if (!validCaCertificate(TB_CA_PEM)) {
+    cloudConfigured = false;
+    Serial.println("[E5] Cloud blocked: CA PEM failed X.509 parsing");
+  }
+  sntp_set_time_sync_notification_cb(onTimeSynchronized);
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   Serial.printf("Gateway STA MAC=%s\n", WiFi.macAddress().c_str());
@@ -684,11 +726,13 @@ void setup() {
   Serial.printf("Vehicle sensors: %s; DHT model=%d\n",
       SIMULATED_VEHICLE_SENSORS ? "SIMULATED" : "REAL", (int)VEHICLE_DHT_MODEL);
   if (cloudConfigured) {
+    // Hostname is passed to WiFiClientSecure by MQTTClient; SDK verifies SAN/CN.
+    // Never replace this with setInsecure() or a plaintext WiFiClient fallback.
     secureClient.setCACert(TB_CA_PEM);
     secureClient.setHandshakeTimeout(20);
     tb.begin(TB_MQTT_HOST, TB_MQTT_PORT, secureClient);
     tb.setOptions(30, true, 5000);
-  } else Serial.println("ThingsBoard disabled until config.h is filled");
+  } else Serial.println("[E5] Cloud disabled; ESP-NOW/local tasks remain active");
   startTaskChecked(radioTask, "NodeDataTask", 4096, 3, &radioHandle, 0);
   startTaskChecked(vehicleTask, "VehicleSensorTask", 4096, 2, &vehicleHandle, 1);
   startTaskChecked(aiTask, "AITask", 8192, 1, &aiHandle, 1);

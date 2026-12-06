@@ -120,3 +120,41 @@ QoS 1 เป็น at-least-once ถึง broker: หาก PUBACK หาย �
 Host tests ตรวจ CRC, layouts, dedup, queue overflow/backpressure, simulated PUBACK confirmation และการคำนวณเวลา ไม่ได้แทนการทดสอบ broker/TLS/ThingsBoard จริง เก็บ screenshot/log ของแต่ละกรณีก่อนสรุป E4 ผ่าน
 
 อ้างอิง: https://github.com/256dpi/arduino-mqtt/tree/v2.5.2 และ https://thingsboard.io/docs/reference/gateway-mqtt-api/
+
+## Cloud security / E5
+
+Gateway ใช้ MQTT บน WiFiClientSecure ตรวจ CA และ hostname ของ TB_MQTT_HOST โดย SDK ที่ติดตั้งเรียก mbedtls_ssl_set_hostname และ VERIFY_REQUIRED เมื่อใช้ setCACert ไม่มี setInsecure หรือ plaintext fallback ไม่ต้องใส่ private key ของเซิร์ฟเวอร์ลง ESP32
+
+ก่อนเปิด Cloud ตรวจ PROJECT_ID (1–32 ตัวอักษรอังกฤษ/ตัวเลข/_/-), SSID/password, host, port, token (ASCII ไม่มีช่องว่าง 1–256 ตัว) และ PEM ที่ไม่ใช่ placeholder/private key จากนั้น parse X.509 ด้วย mbedTLS จริง หากไม่ผ่านปิดเฉพาะ Cloud และยังเริ่ม ESP-NOW/AI/เซนเซอร์ได้ การ parse ผ่านยังไม่ใช่การรับรอง trust/วันหมดอายุ/hostname ซึ่งตรวจตอน TLS handshake
+
+รอ SNTP callback ยืนยันเวลาในการบูตรอบนี้ผ่าน EventGroup ก่อน TLS และก่อนสร้าง UTC anchor สำหรับส่งย้อนหลัง ไม่ใช้แค่ค่า time() ที่ดูเหมือนเป็นปีปัจจุบัน หาก NTP ไม่มาไม่ลดระดับความปลอดภัย Local tasks ยังทำงานและ buffer มีขีดจำกัดตาม E4 SNTP เองยังไม่ใช่แหล่งเวลาที่พิสูจน์ตัวตนด้วย cryptography
+
+Log แสดงเฉพาะชื่อขั้นตอนและ error codes ไม่พิมพ์ SSID/password/token/PEM; MQTT token ผิดเป็นคนละกรณีกับ TLS certificate ผิด ทดสอบต้องใช้ token ที่มีรูปแบบถูกแต่ไม่ใช่ credential จริง ไม่ใช่ placeholder ที่โดน config validator บล็อกตั้งแต่ต้น
+
+### Secrets
+
+ใส่ค่าจริงใน gateway/include/config.h ที่ถูก ignore และแชร์เฉพาะ config.example.h ไฟล์ .env, secrets และ private-key/certificate files ถูก ignore มี Gitleaks workflow ตรวจประวัติ Git และ CI guard ตรวจไม่ให้ local config/key files ถูกติดตาม การ ignore ไม่ลบ secret ที่เคย commit: ถ้าเคยรั่วต้อง rotate ที่เซิร์ฟเวอร์และจัดการ Git history แยก ไม่ได้ทำ auto-rotation ให้
+
+Credential ยังถูกฝังใน firmware ที่ flash ลงบอร์ด ไม่ใช่ encrypted secret vault และยังไม่ได้เปิด Secure Boot/Flash Encryption การผ่าน E5 transport security ไม่ได้แปลว่าระบบ production hardened ครบทุกด้าน
+
+### เครื่องมือตรวจจาก Windows (ไม่ publish telemetry)
+
+ใช้ Python มาตรฐาน ไม่ต้องติดตั้งแพ็กเกจเพิ่ม เปิด PowerShell ที่ root repo:
+
+```powershell
+py tools/check_cloud_tls.py --host mqtt-test.aimlxv.dev --port 8883 --ca "C:/path/to/fullchain.pem" --negative-tests
+```
+
+เครื่องมือให้กรอก token แบบซ่อนข้อความ หรืออ่านจาก environment TB_ACCESS_TOKEN หากตั้งไว้ ไม่รับ token ผ่าน command-line argument และไม่บันทึก token ลงไฟล์ รันในช่วงทดสอบที่ยอมให้ Gateway reconnect ได้ เผื่อเซิร์ฟเวอร์จำกัดจำนวน sessions ต่อ device
+
+ผลที่ต้องเห็น: TLS/hostname ถูกต้องผ่าน → credential จริง CONNACK 0 → empty trust store ถูกปฏิเสธ → hostname ผิดถูกปฏิเสธด้วยเหตุ hostname → credential สุ่มผิด CONNACK 4/5 หาก TCP ล่ม/timeout/เซิร์ฟเวอร์ปิดโดยไม่มีเหตุผล จะรายงาน FAIL/INCONCLUSIVE ไม่อ้างว่าผ่านการปฏิเสธ auth แล้ว
+
+### หลักฐานบนบอร์ดสำหรับ E5
+
+1. Config จริง/CA ถูก: เห็น `[E5] SNTP confirmed` แล้ว `TB connected` และ telemetry ใน ThingsBoard
+2. ใช้ CA PEM ที่ parse ได้แต่ไม่เกี่ยวกับเซิร์ฟเวอร์: ต้อง TLS ล้มเหลว ไม่มีการ connect แบบ insecure ตามมา อย่านับแค่ PEM ขาดเป็นหลักฐานทดสอบ peer verification
+3. คืน CA ถูกแล้วใส่ token ทดสอบที่รูปแบบถูกแต่ credential ผิด: TLS ต้องไปถึง MQTT แล้ว CONNACK ปฏิเสธ ไม่มี publish สำเร็จ
+4. ปิดการเข้าถึง NTP ก่อนบูต: ต้องเห็น Waiting for SNTP และไม่เริ่ม TLS; local sensing/fan/ESP-NOW ทำงานต่อ คำนึงถึง buffer จำกัดของ E4
+5. คืนค่าจริง ทดสอบ reconnect เก็บ log เฉพาะ error/status ห้ามถ่าย secret ใน config/Terminal ลงหลักฐาน
+
+Host tests/เครื่องมือ Windows ไม่ใช่หลักฐานว่า ESP32 ผ่านทุกกรณีจริง ต้อง Upload Gateway และทำรายการบนบอร์ดก่อนสรุป E5 สาธิตผ่าน
