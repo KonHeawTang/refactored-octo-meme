@@ -42,3 +42,13 @@ jobs:
         run: |
           g++ -std=c++11 -Wall -Wextra -Werror tests/test_lid_state.cpp -o "$RUNNER_TEMP/lid-state-test"
           "$RUNNER_TEMP/lid-state-test"
+
+  reliable-delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test delivery queues, protocol integrity, dedup and timestamps
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror tests/test_delivery.cpp -o "$RUNNER_TEMP/delivery-test"
+          "$RUNNER_TEMP/delivery-test"

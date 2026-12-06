@@ -1,7 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <PubSubClient.h>
+#include <MQTT.h>
+#include <sys/time.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
@@ -15,6 +16,7 @@
 #include "../include/coldbox_rf_model.h"
 #include "protocol.h"
 #include "rtos_tasks.h"
+#include "delivery.h"
 #ifndef VEHICLE_DHT_MODEL
 #define VEHICLE_DHT_MODEL DHTesp::DHT11
 #endif
@@ -22,7 +24,7 @@
 using namespace ColdBox;
 static_assert(ESPNOW_CHANNEL >= 1 && ESPNOW_CHANNEL <= 13, "Invalid channel");
 constexpr size_t MAX_NODES = 16;
-constexpr size_t CLOUD_QUEUE_CAPACITY = 32;
+constexpr size_t CLOUD_QUEUE_CAPACITY = 64;
 constexpr uint32_t NODE_OFFLINE_MS = 5000;
 constexpr uint32_t MQTT_RETRY_MS = 5000;
 constexpr uint32_t CLOUD_PERIOD_MS = 1000;
@@ -30,11 +32,14 @@ constexpr char TB_CONNECT_TOPIC[] = "v1/gateway/connect";
 constexpr char TB_TELEMETRY_TOPIC[] = "v1/gateway/telemetry";
 constexpr char TB_SELF_TOPIC[] = "v1/devices/me/telemetry";
 
-struct RxFrame { uint8_t mac[6]; Telemetry p; };
+struct RxFrame { uint8_t mac[6]; Telemetry p; int64_t receivedMs; };
 constexpr uint8_t RISK_UNKNOWN = 255;
 struct PendingSample {
   Telemetry reading = {};
   uint8_t risk = RISK_UNKNOWN;
+  bool aiReady = false;
+  int64_t sampleMonoMs = 0, unixMs = 0;
+  uint32_t receivedAtMs = 0;
 };
 struct AiWork { uint8_t slot; Telemetry reading; };
 struct AiHistory {
@@ -50,13 +55,10 @@ struct NodeState {
   uint16_t id = 0;
   uint8_t mac[6] = {};
   Telemetry last = {};
-  PendingSample pending[CLOUD_QUEUE_CAPACITY] = {};
-  uint8_t pendingHead = 0;
-  uint8_t pendingCount = 0;
-  uint32_t cloudDrops = 0;
+  DeliveryQueue<PendingSample, CLOUD_QUEUE_CAPACITY> pending;
+  SequenceTracker sequence;
+  uint32_t busyResponses = 0, duplicateCount = 0;
   uint32_t receivedMs = 0;
-  uint32_t version = 0;
-  uint32_t publishedVersion = 0;
   bool online = false;
   bool announced = false;
 
@@ -68,12 +70,9 @@ struct NodeState {
 struct PublishWork {
   uint16_t id = 0;
   Telemetry reading = {};
-  uint32_t version = 0;
-  bool online = false;
   bool announced = false;
-  bool fromQueue = false;
   uint8_t backlog = 0;
-  uint32_t cloudDrops = 0;
+  int64_t unixMs = 0;
   uint8_t risk = RISK_UNKNOWN;
 };
 struct VehicleState {
@@ -82,6 +81,17 @@ struct VehicleState {
   bool dhtOk = false, mpuOk = false, shock = false;
 };
 
+struct PendingVehicle {
+  VehicleState reading;
+  int64_t sampleMonoMs = 0, unixMs = 0;
+  uint32_t seq = 0;
+};
+DeliveryQueue<PendingVehicle, CLOUD_QUEUE_CAPACITY> vehiclePending;
+uint32_t vehicleSeq = 0, vehicleDropped = 0;
+EpochAnchor epochAnchor; // CloudTask-owned; sample Unix timestamps freeze at first send.
+portMUX_TYPE rxStatsLock = portMUX_INITIALIZER_UNLOCKED;
+uint32_t rxDropped = 0;
+
 NodeState nodes[MAX_NODES];
 VehicleState vehicle;
 QueueHandle_t rxQueue = nullptr, aiQueue = nullptr;
@@ -89,7 +99,7 @@ TaskHandle_t radioHandle = nullptr, vehicleHandle = nullptr;
 TaskHandle_t aiHandle = nullptr, cloudHandle = nullptr;
 SemaphoreHandle_t stateMutex = nullptr;
 WiFiClientSecure secureClient;
-PubSubClient tb(secureClient);
+MQTTClient tb(1024);
 DHTesp vehicleDht;
 uint32_t lastDht = 0, lastMpu = 0, lastVehicleLog = 0;
 bool lastShock = false;
@@ -152,13 +162,17 @@ void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
   RxFrame f;
   memcpy(f.mac, mac, 6);
   memcpy(&f.p, data, sizeof(f.p));
-  xQueueSend(rxQueue, &f, 0);
+  f.receivedMs = esp_timer_get_time() / 1000;
+  if (xQueueSend(rxQueue, &f, 0) != pdTRUE) {
+    portENTER_CRITICAL(&rxStatsLock); ++rxDropped; portEXIT_CRITICAL(&rxStatsLock);
+  }
 }
 
 bool validSample(const Telemetry &p) {
   if (p.magic != DATA_MAGIC || p.version != VERSION ||
       p.projectTag != PROJECT_TAG || !p.nodeId || !p.seq || !valid(p) ||
       p.gasRaw > 4095 || p.rhCenti > 10000 ||
+      (uint32_t)(p.sentUptimeMs - p.uptimeMs) > 86400000u ||
       (p.flags & ~(PRODUCT_OK | AIR_OK | LID_OPEN | FAN_ON))) return false;
   if ((p.flags & PRODUCT_OK) && (p.productCenti < -4000 || p.productCenti > 8000))
     return false;
@@ -176,7 +190,7 @@ NodeState *findFreeNode() {
   return nullptr;
 }
 
-void sendAck(const uint8_t *mac, const Telemetry &p) {
+void sendAck(const uint8_t *mac, const Telemetry &p, uint8_t status) {
   if (!esp_now_is_peer_exist(mac)) {
     esp_now_peer_info_t peer = {};
     memcpy(peer.peer_addr, mac, 6);
@@ -194,6 +208,7 @@ void sendAck(const uint8_t *mac, const Telemetry &p) {
   ack.nodeId = p.nodeId;
   ack.bootId = p.bootId;
   ack.seq = p.seq;
+  ack.status = status;
   seal(ack);
   esp_now_send(mac, reinterpret_cast<const uint8_t *>(&ack), sizeof(ack));
 }
@@ -224,35 +239,45 @@ void processRadio() {
       Serial.println("Node registry full");
       continue;
     }
-    const bool duplicate = n->last.bootId == f.p.bootId &&
-                           f.p.seq <= n->last.seq;
-    AiWork work = {};
-    if (!duplicate) {
-      n->last = f.p;
-      n->currentRisk = RISK_UNKNOWN;
-      work.slot = (uint8_t)(n - nodes);
-      work.reading = f.p;
-      if (n->pendingCount == CLOUD_QUEUE_CAPACITY) {
-        n->pendingHead = (n->pendingHead + 1) % CLOUD_QUEUE_CAPACITY;
-        --n->pendingCount;
-        ++n->cloudDrops;
-      }
-      PendingSample pending;
-      pending.reading = f.p;
-      n->pending[(n->pendingHead + n->pendingCount) % CLOUD_QUEUE_CAPACITY] = pending;
-      ++n->pendingCount;
-      n->receivedMs = millis();
-      n->online = true;
-      ++n->version;
-    } else if (f.p.seq == n->last.seq) {
-      n->receivedMs = millis();
+    const SequenceDecision decision = n->sequence.classify(f.p.bootId, f.p.seq);
+    if (decision == SequenceDecision::RetiredBoot || decision == SequenceDecision::StaleSequence) {
+      xSemaphoreGive(stateMutex);
+      continue;
     }
+    n->receivedMs = millis();
+    n->online = true; // Includes duplicate/BUSY replies, which prove radio liveness.
+    if (decision == SequenceDecision::Duplicate) {
+      ++n->duplicateCount;
+      xSemaphoreGive(stateMutex);
+      sendAck(f.mac, f.p, ACK_ACCEPTED); // Lost ACK: never queue or infer twice.
+      continue;
+    }
+    if (n->pending.full()) {
+      ++n->busyResponses;
+      xSemaphoreGive(stateMutex);
+      sendAck(f.mac, f.p, ACK_BUSY); // Do not claim acceptance; do not evict stored data.
+      continue;
+    }
+    PendingSample pending;
+    pending.reading = f.p;
+    pending.sampleMonoMs = sampleMonotonicMs(f.receivedMs, f.p.uptimeMs, f.p.sentUptimeMs);
+    pending.receivedAtMs = millis();
+    n->pending.push(pending);
+    n->sequence.accept(f.p.bootId, f.p.seq);
+    n->last = f.p;
+    n->currentRisk = RISK_UNKNOWN;
+    AiWork work = {};
+    work.slot = (uint8_t)(n - nodes); work.reading = f.p;
     xSemaphoreGive(stateMutex);
-    sendAck(f.mac, f.p);
-    // ACK is sent first; a busy AI task cannot delay retransmission handling.
-    if (!duplicate && xQueueSend(aiQueue, &work, 0) != pdTRUE) {
+    sendAck(f.mac, f.p, ACK_ACCEPTED);
+    if (xQueueSend(aiQueue, &work, 0) != pdTRUE) {
       xSemaphoreTake(stateMutex, portMAX_DELAY);
-      ++nodes[work.slot].aiDropped;
+      NodeState &current = nodes[work.slot];
+      ++current.aiDropped;
+      for (size_t i = 0; i < current.pending.size(); ++i) {
+        auto &entry = current.pending.at(i);
+        if (entry.reading.bootId == f.p.bootId && entry.reading.seq == f.p.seq) entry.aiReady = true;
+      }
       xSemaphoreGive(stateMutex);
     }
   }
@@ -265,7 +290,6 @@ void checkOffline(uint32_t now) {
   for (auto &n : nodes) {
     if (n.id && n.online && now - n.receivedMs > NODE_OFFLINE_MS) {
       n.online = false;
-      ++n.version;
       offline[count++] = n.id;
     }
   }
@@ -334,150 +358,185 @@ void numberOrNull(char *out, size_t size, bool ok, float value, int decimals) {
   else snprintf(out, size, "null");
 }
 
-bool publishNode(const PublishWork &n) {
-  char name[64], connectPayload[100], payload[640];
-  snprintf(name, sizeof(name), "coldbox-%s-node-%u", PROJECT_ID, n.id);
-  if (!n.announced) {
-    snprintf(connectPayload, sizeof(connectPayload), "{\"device\":\"%s\"}", name);
-    if (!tb.publish(TB_CONNECT_TOPIC, connectPayload)) return false;
+bool publishConfirmed(const char *topic, const char *payload) {
+  // Arduino-MQTT/lwmqtt waits for the matching PUBACK at QoS 1.
+  // This can block CloudTask, never NodeDataTask or a shared-state mutex.
+  const bool ok = tb.publish(topic, payload, false, 1);
+  if (!ok) {
+    Serial.printf("MQTT publish failed error=%d; sample retained\n", (int)tb.lastError());
+    tb.disconnect();
+    secureClient.stop();
   }
-  char near[24], air[24], rh[24], risk[12];
+  return ok;
+}
+
+bool ensureAnnounced(uint16_t id, bool announced) {
+  if (announced) return true;
+  char payload[128];
+  const int len = snprintf(payload, sizeof(payload), "{\"device\":\"coldbox-%s-node-%u\"}", PROJECT_ID, id);
+  return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_CONNECT_TOPIC, payload);
+}
+
+bool publishNode(const PublishWork &n) {
+  if (!ensureAnnounced(n.id, n.announced)) return false;
+  char near[24], air[24], rh[24], risk[12], payload[896];
   if (n.risk <= 2) snprintf(risk, sizeof(risk), "%u", n.risk);
   else snprintf(risk, sizeof(risk), "null");
   const Telemetry &p = n.reading;
-  numberOrNull(near, sizeof(near), p.flags & PRODUCT_OK,
-               p.productCenti / 100.0f, 2);
-  numberOrNull(air, sizeof(air), p.flags & AIR_OK,
-               p.airCenti / 100.0f, 2);
-  numberOrNull(rh, sizeof(rh), p.flags & AIR_OK,
-               p.rhCenti / 100.0f, 1);
-  const int length = snprintf(payload, sizeof(payload),
-    "{\"%s\":[{\"seq\":%lu,\"product_near_temp_c\":%s,"
-    "\"box_air_temp_c\":%s,\"box_rh_pct\":%s,\"gas_raw\":%u,"
-    "\"lid_open\":%s,\"lid_open_count\":%lu,\"lid_open_total_ms\":%lu,"
-    "\"sample_uptime_ms\":%lu,\"sensor_ok\":%s,\"risk\":%s,"
-    "\"risk_source\":\"%s\",\"fan_on\":%s,\"online\":%s,"
-    "\"cloud_backlog\":%u,\"cloud_dropped\":%lu}]}",
-    name, (unsigned long)p.seq, near, air, rh, p.gasRaw,
-    p.flags & LID_OPEN ? "true" : "false", (unsigned long)p.lidCount,
-    (unsigned long)p.lidTotalMs, (unsigned long)p.uptimeMs,
-    (p.flags & (PRODUCT_OK | AIR_OK)) == (PRODUCT_OK | AIR_OK) ? "true" : "false",
-    risk, n.risk <= 2 ? "rf_mcu" : "rf_unavailable", p.flags & FAN_ON ? "true" : "false",
-    n.online ? "true" : "false", n.backlog,
-    (unsigned long)n.cloudDrops);
-  if (length <= 0 || length >= (int)sizeof(payload)) return false;
-  return tb.publish(TB_TELEMETRY_TOPIC, payload);
+  numberOrNull(near, sizeof(near), p.flags & PRODUCT_OK, p.productCenti / 100.0f, 2);
+  numberOrNull(air, sizeof(air), p.flags & AIR_OK, p.airCenti / 100.0f, 2);
+  numberOrNull(rh, sizeof(rh), p.flags & AIR_OK, p.rhCenti / 100.0f, 1);
+  const int len = snprintf(payload, sizeof(payload),
+      "{\"coldbox-%s-node-%u\":[{\"ts\":%lld,\"values\":{"
+      "\"boot_id\":%lu,\"seq\":%lu,\"sample_uptime_ms\":%lu,\"node_dropped_total\":%lu,"
+      "\"product_near_temp_c\":%s,\"box_air_temp_c\":%s,\"box_rh_pct\":%s,"
+      "\"gas_raw\":%u,\"lid_open\":%s,\"lid_open_count\":%lu,\"lid_open_total_ms\":%lu,"
+      "\"fan_on\":%s,\"sensor_ok\":%s,\"risk\":%s,\"risk_source\":\"%s\","
+      "\"timestamp_estimated\":true}}]}",
+      PROJECT_ID, n.id, (long long)n.unixMs, (unsigned long)p.bootId,
+      (unsigned long)p.seq, (unsigned long)p.uptimeMs, (unsigned long)p.nodeDropped, near, air, rh, p.gasRaw,
+      p.flags & LID_OPEN ? "true" : "false", (unsigned long)p.lidCount,
+      (unsigned long)p.lidTotalMs, p.flags & FAN_ON ? "true" : "false",
+      (p.flags & (PRODUCT_OK | AIR_OK)) == (PRODUCT_OK | AIR_OK) ? "true" : "false",
+      risk, n.risk <= 2 ? "rf_mcu" : "rf_unavailable");
+  return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_TELEMETRY_TOPIC, payload);
 }
 
-void publishVehicle() {
-  VehicleState copy;
+bool publishNodeStatus(size_t slot) {
+  uint16_t id = 0;
+  uint32_t age = 0, busy = 0, duplicates = 0, aiDrops = 0;
+  size_t backlog = 0;
+  bool online = false, announced = false;
   xSemaphoreTake(stateMutex, portMAX_DELAY);
-  copy = vehicle;
+  const auto &n = nodes[slot];
+  id = n.id; online = n.online; announced = n.announced;
+  age = millis() - n.receivedMs;
+  backlog = n.pending.size(); busy = n.busyResponses;
+  duplicates = n.duplicateCount; aiDrops = n.aiDropped;
   xSemaphoreGive(stateMutex);
-  char temp[24], rh[24], payload[240];
+  if (!id) return true;
+  if (!ensureAnnounced(id, announced)) return false;
+  char payload[512];
+  const int len = snprintf(payload, sizeof(payload),
+      "{\"coldbox-%s-node-%u\":[{\"ts\":%lld,\"values\":{\"online\":%s,"
+      "\"last_rx_age_ms\":%lu,\"cloud_backlog\":%u,\"cloud_dropped\":0,"
+      "\"gateway_busy_count\":%lu,\"duplicate_count\":%lu,\"ai_queue_dropped\":%lu}}]}",
+      PROJECT_ID, id, (long long)epochAnchor.toUnixMs(esp_timer_get_time() / 1000),
+      online ? "true" : "false", (unsigned long)age, (unsigned)backlog,
+      (unsigned long)busy, (unsigned long)duplicates, (unsigned long)aiDrops);
+  if (len <= 0 || len >= (int)sizeof(payload) || !publishConfirmed(TB_TELEMETRY_TOPIC, payload)) return false;
+  xSemaphoreTake(stateMutex, portMAX_DELAY);
+  nodes[slot].announced = true;
+  xSemaphoreGive(stateMutex);
+  return true;
+}
+
+bool publishVehicle(const PendingVehicle &sample) {
+  char temp[24], rh[24], payload[512];
+  const auto &copy = sample.reading;
   numberOrNull(temp, sizeof(temp), copy.dhtOk, copy.tempC, 2);
   numberOrNull(rh, sizeof(rh), copy.dhtOk, copy.rh, 1);
-  snprintf(payload, sizeof(payload),
-    "{\"vehicle_temp_c\":%s,\"vehicle_rh_pct\":%s,"
-    "\"vehicle_shock\":%s,\"vehicle_shock_count\":%lu,"
-    "\"vehicle_dht_ok\":%s,\"vehicle_mpu_ok\":%s}",
-    temp, rh, copy.shock ? "true" : "false", (unsigned long)copy.shockCount,
-    copy.dhtOk ? "true" : "false", copy.mpuOk ? "true" : "false");
-  if (tb.publish(TB_SELF_TOPIC, payload) && copy.shock) {
-    xSemaphoreTake(stateMutex, portMAX_DELAY);
-    if (vehicle.shockCount == copy.shockCount) vehicle.shock = false;
-    xSemaphoreGive(stateMutex);
-  }
+  const int len = snprintf(payload, sizeof(payload),
+      "{\"ts\":%lld,\"values\":{\"vehicle_seq\":%lu,\"vehicle_temp_c\":%s,\"vehicle_rh_pct\":%s,"
+      "\"vehicle_shock\":%s,\"vehicle_shock_count\":%lu,"
+      "\"vehicle_dht_ok\":%s,\"vehicle_mpu_ok\":%s}}",
+      (long long)sample.unixMs, (unsigned long)sample.seq, temp, rh,
+      copy.shock ? "true" : "false", (unsigned long)copy.shockCount,
+      copy.dhtOk ? "true" : "false", copy.mpuOk ? "true" : "false");
+  return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_SELF_TOPIC, payload);
+}
+
+bool publishGatewayStatus() {
+  size_t backlog = 0, active = 0;
+  uint32_t drops = 0, rxDrops = 0;
+  xSemaphoreTake(stateMutex, portMAX_DELAY);
+  backlog = vehiclePending.size(); drops = vehicleDropped;
+  for (const auto &n : nodes) if (n.id) ++active;
+  xSemaphoreGive(stateMutex);
+  portENTER_CRITICAL(&rxStatsLock); rxDrops = rxDropped; portEXIT_CRITICAL(&rxStatsLock);
+  char payload[320];
+  const int len = snprintf(payload, sizeof(payload),
+      "{\"ts\":%lld,\"values\":{\"vehicle_backlog\":%u,\"vehicle_dropped\":%lu,"
+      "\"rx_queue_dropped\":%lu,\"registered_nodes\":%u,\"protocol_version\":%u}}",
+      (long long)epochAnchor.toUnixMs(esp_timer_get_time() / 1000), (unsigned)backlog,
+      (unsigned long)drops, (unsigned long)rxDrops, (unsigned)active, VERSION);
+  return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_SELF_TOPIC, payload);
 }
 
 void cloudTask(void *) {
-  uint32_t lastAttempt = 0, lastPublish = 0, lastVehiclePublish = 0;
-  uint32_t lastChannelWarning = 0;
+  uint32_t lastAttempt = 0, lastPublish = 0;
   bool clockStarted = false;
   for (;;) {
     const uint32_t now = millis();
     if (WiFi.status() != WL_CONNECTED) {
-      if (now - lastAttempt >= MQTT_RETRY_MS) {
-        lastAttempt = now;
-        WiFi.reconnect();
-      }
+      if (now - lastAttempt >= MQTT_RETRY_MS) { lastAttempt = now; WiFi.reconnect(); }
     } else {
-      if (!clockStarted) {
-        configTime(0, 0, "pool.ntp.org", "time.google.com");
-        clockStarted = true;
+      if (!clockStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); clockStarted = true; }
+      if (!epochAnchor.ready) {
+        timeval wall = {};
+        gettimeofday(&wall, nullptr);
+        if (epochAnchor.initialize((int64_t)wall.tv_sec * 1000 + wall.tv_usec / 1000,
+                                   esp_timer_get_time() / 1000))
+          Serial.println("Clock synchronized; queued sample times can now be reconstructed");
       }
-      if (WiFi.channel() != ESPNOW_CHANNEL &&
-          now - lastChannelWarning >= MQTT_RETRY_MS) {
-        lastChannelWarning = now;
-        Serial.printf("Wi-Fi channel=%u, Node expects %u; fix AP channel\n",
-                      WiFi.channel(), ESPNOW_CHANNEL);
-      }
-      if (cloudConfigured && !tb.connected() &&
-          time(nullptr) > 1700000000 &&
-          now - lastAttempt >= MQTT_RETRY_MS) {
+      if (cloudConfigured && epochAnchor.ready && !tb.connected() && now - lastAttempt >= MQTT_RETRY_MS) {
         lastAttempt = now;
         char clientId[40];
         snprintf(clientId, sizeof(clientId), "cb-gw-%08lx", (unsigned long)esp_random());
-        if (tb.connect(clientId, TB_ACCESS_TOKEN, nullptr)) {
-          Serial.println("TB connected");
+        if (tb.connect(clientId, TB_ACCESS_TOKEN, "")) {
+          Serial.println("TB connected; MQTT QoS1 / broker PUBACK required");
           xSemaphoreTake(stateMutex, portMAX_DELAY);
           for (auto &n : nodes) n.announced = false;
           xSemaphoreGive(stateMutex);
-        } else {
-          char error[100] = {};
-          const int code = secureClient.lastError(error, sizeof(error));
-          Serial.printf("TB MQTT state=%d TLS code=%d %s\n", tb.state(), code, error);
-        }
+        } else Serial.printf("TB connect failed error=%d return_code=%d\n", (int)tb.lastError(), (int)tb.returnCode());
       }
       if (tb.connected()) {
         tb.loop();
         if (now - lastPublish >= CLOUD_PERIOD_MS) {
           lastPublish = now;
-          for (size_t i = 0; i < MAX_NODES && tb.connected(); ++i) {
-            for (uint8_t burst = 0; burst < 2 && tb.connected(); ++burst) {
+          for (size_t slot = 0; slot < MAX_NODES && tb.connected(); ++slot) {
+            for (unsigned burst = 0; burst < 2 && tb.connected(); ++burst) {
               PublishWork work;
               xSemaphoreTake(stateMutex, portMAX_DELAY);
-              NodeState &n = nodes[i];
-              if (n.id && (n.pendingCount || !n.announced ||
-                           n.version != n.publishedVersion)) {
-                work.id = n.id;
-                work.version = n.version;
-                work.online = n.online;
-                work.announced = n.announced;
-                work.backlog = n.pendingCount;
-                work.cloudDrops = n.cloudDrops;
-                work.fromQueue = n.pendingCount > 0;
-                work.reading = work.fromQueue ? n.pending[n.pendingHead].reading : n.last;
-                work.risk = work.fromQueue ? n.pending[n.pendingHead].risk : n.currentRisk;
-              }
-              xSemaphoreGive(stateMutex);
-              if (!work.id) break;
-              if (!publishNode(work)) break;
-              xSemaphoreTake(stateMutex, portMAX_DELAY);
-              NodeState &current = nodes[i];
-              if (current.id == work.id) {
-                current.announced = true;
-                if (work.fromQueue && current.pendingCount) {
-                  const Telemetry &front = current.pending[current.pendingHead].reading;
-                  if (front.bootId == work.reading.bootId &&
-                      front.seq == work.reading.seq) {
-                    current.pendingHead = (current.pendingHead + 1) % CLOUD_QUEUE_CAPACITY;
-                    --current.pendingCount;
-                  }
+              NodeState &n = nodes[slot];
+              if (n.id && !n.pending.empty()) {
+                auto &front = n.pending.front();
+                // Give asynchronous AI a bounded opportunity, never stop radio reception.
+                if (front.aiReady || millis() - front.receivedAtMs >= 500) {
+                  if (!front.unixMs) front.unixMs = epochAnchor.toUnixMs(front.sampleMonoMs);
+                  work.id = n.id; work.reading = front.reading; work.unixMs = front.unixMs;
+                  work.risk = front.risk; work.announced = n.announced;
+                  work.backlog = n.pending.size();
                 }
-                if (!current.pendingCount && current.version == work.version)
-                  current.publishedVersion = work.version;
               }
               xSemaphoreGive(stateMutex);
-              Serial.printf("TB telemetry node=%u seq=%lu backlog=%u\n",
-                            work.id, (unsigned long)work.reading.seq,
-                            work.backlog);
+              if (!work.id || !publishNode(work)) break;
+              xSemaphoreTake(stateMutex, portMAX_DELAY);
+              NodeState &current = nodes[slot];
+              confirmDelivery(current.pending, work.reading.bootId, work.reading.seq, true);
+              current.announced = true;
+              xSemaphoreGive(stateMutex);
+              Serial.printf("TB PUBACK node=%u seq=%lu ts=%lld backlog_before=%u\n", work.id,
+                  (unsigned long)work.reading.seq, (long long)work.unixMs, work.backlog);
             }
+            if (tb.connected() && !publishNodeStatus(slot)) break;
           }
-        }
-        if (now - lastVehiclePublish >= 1000) {
-          lastVehiclePublish = now;
-          publishVehicle();
+          for (unsigned burst = 0; burst < 2 && tb.connected(); ++burst) {
+            PendingVehicle sample;
+            bool available = false;
+            xSemaphoreTake(stateMutex, portMAX_DELAY);
+            if (!vehiclePending.empty()) {
+              auto &front = vehiclePending.front();
+              if (!front.unixMs) front.unixMs = epochAnchor.toUnixMs(front.sampleMonoMs);
+              sample = front; available = true;
+            }
+            xSemaphoreGive(stateMutex);
+            if (!available || !publishVehicle(sample)) break;
+            xSemaphoreTake(stateMutex, portMAX_DELAY);
+            if (!vehiclePending.empty() && vehiclePending.front().seq == sample.seq) vehiclePending.pop();
+            xSemaphoreGive(stateMutex);
+          }
+          if (tb.connected()) publishGatewayStatus();
         }
       }
     }
@@ -497,16 +556,40 @@ void radioTask(void *) {
 
 void vehicleTask(void *) {
   TickType_t wake = xTaskGetTickCount();
+  uint32_t lastSample = millis();
   for (;;) {
     readVehicle(millis());
+    if (millis() - lastSample >= 1000) {
+      lastSample = millis();
+      PendingVehicle sample;
+      sample.sampleMonoMs = esp_timer_get_time() / 1000;
+      xSemaphoreTake(stateMutex, portMAX_DELAY);
+      sample.reading = vehicle; sample.seq = ++vehicleSeq;
+      if (!vehiclePending.push(sample)) ++vehicleDropped;
+      else vehicle.shock = false; // Latch is cleared only after entering the replay queue.
+      xSemaphoreGive(stateMutex);
+    }
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
   }
+}
+
+void logDeliveryHealth() {
+  size_t nodeBacklog = 0, vehicleBacklog = 0;
+  uint32_t busy = 0, vehicleLosses = 0, rxLosses = 0;
+  xSemaphoreTake(stateMutex, portMAX_DELAY);
+  for (const auto &n : nodes) { nodeBacklog += n.pending.size(); busy += n.busyResponses; }
+  vehicleBacklog = vehiclePending.size(); vehicleLosses = vehicleDropped;
+  xSemaphoreGive(stateMutex);
+  portENTER_CRITICAL(&rxStatsLock); rxLosses = rxDropped; portEXIT_CRITICAL(&rxStatsLock);
+  Serial.printf("[E4] node_backlog=%u vehicle_backlog=%u busy=%lu vehicle_drop=%lu rx_drop=%lu heap_min=%uB\n",
+      (unsigned)nodeBacklog, (unsigned)vehicleBacklog, (unsigned long)busy,
+      (unsigned long)vehicleLosses, (unsigned long)rxLosses, (unsigned)ESP.getMinFreeHeap());
 }
 
 void aiTask(void *) {
   // Only this task owns model history; inference never holds stateMutex.
   static AiHistory history[MAX_NODES];
-  uint32_t lastStats = millis();
+  uint32_t lastStats = millis(), lastDeliveryLog = millis();
   for (;;) {
     AiWork work;
     if (xQueueReceive(aiQueue, &work, pdMS_TO_TICKS(1000)) == pdTRUE) {
@@ -519,16 +602,17 @@ void aiTask(void *) {
       xSemaphoreTake(stateMutex, portMAX_DELAY);
       NodeState &n = nodes[work.slot];
       // Match by sample identity, including boot. Old AI results never replace new ones.
-      for (uint8_t i = 0; i < n.pendingCount; ++i) {
-        PendingSample &entry = n.pending[(n.pendingHead + i) % CLOUD_QUEUE_CAPACITY];
-        if (entry.reading.bootId == work.reading.bootId && entry.reading.seq == work.reading.seq)
+      for (size_t i = 0; i < n.pending.size(); ++i) {
+        PendingSample &entry = n.pending.at(i);
+        if (entry.reading.bootId == work.reading.bootId && entry.reading.seq == work.reading.seq) {
           entry.risk = risk;
+          entry.aiReady = true;
+        }
       }
       if (n.last.bootId == work.reading.bootId && n.last.seq == work.reading.seq) {
         n.currentRisk = risk;
         n.lastInferUs = h.lastInferUs;
-        ++n.version;
-      }
+        }
       xSemaphoreGive(stateMutex);
       const Telemetry &p = work.reading;
       if (p.seq % 8 == 1)
@@ -538,6 +622,10 @@ void aiTask(void *) {
             !!(p.flags & FAN_ON), (unsigned)risk, (unsigned long)h.lastInferUs,
             p.flags & LID_OPEN ? "OPEN" : "CLOSED", (unsigned long)p.lidCount,
             (unsigned long)(p.lidTotalMs / 1000), (unsigned long)(p.lidTotalMs % 1000));
+    }
+    if (millis() - lastDeliveryLog >= 5000) {
+      lastDeliveryLog = millis();
+      logDeliveryHealth();
     }
     if (millis() - lastStats >= 30000) {
       lastStats = millis();
@@ -554,6 +642,7 @@ void aiTask(void *) {
 void setup() {
   Serial.begin(115200);
   delay(500);
+  Serial.printf("Protocol v%u: data=%uB ack=%uB\n", VERSION, (unsigned)sizeof(Telemetry), (unsigned)sizeof(Ack));
   stateMutex = xSemaphoreCreateMutex();
   rxQueue = xQueueCreate(32, sizeof(RxFrame));
   aiQueue = xQueueCreate(32, sizeof(AiWork));
@@ -597,10 +686,8 @@ void setup() {
   if (cloudConfigured) {
     secureClient.setCACert(TB_CA_PEM);
     secureClient.setHandshakeTimeout(20);
-    tb.setServer(TB_MQTT_HOST, TB_MQTT_PORT);
-    tb.setBufferSize(1024);
-    tb.setKeepAlive(30);
-    tb.setSocketTimeout(5);
+    tb.begin(TB_MQTT_HOST, TB_MQTT_PORT, secureClient);
+    tb.setOptions(30, true, 5000);
   } else Serial.println("ThingsBoard disabled until config.h is filled");
   startTaskChecked(radioTask, "NodeDataTask", 4096, 3, &radioHandle, 0);
   startTaskChecked(vehicleTask, "VehicleSensorTask", 4096, 2, &vehicleHandle, 1);

@@ -1,10 +1,13 @@
 #pragma once
-#include <Arduino.h>
+#include <stdint.h>
+#include <stddef.h>
 
 namespace ColdBox {
 constexpr uint16_t DATA_MAGIC = 0xCB31;
 constexpr uint16_t ACK_MAGIC = 0xCBAC;
-constexpr uint8_t VERSION = 1;
+constexpr uint8_t VERSION = 2;
+constexpr uint8_t ACK_ACCEPTED = 0;
+constexpr uint8_t ACK_BUSY = 1;
 constexpr int16_t MISSING_CENTI = INT16_MIN;
 constexpr uint8_t PRODUCT_OK = 1 << 0;
 constexpr uint8_t AIR_OK = 1 << 1;
@@ -19,6 +22,8 @@ struct __attribute__((packed)) Telemetry {
   uint32_t bootId;
   uint32_t seq;
   uint32_t uptimeMs;
+  uint32_t nodeDropped; // Cumulative Node-side losses, not Gateway acceptance.
+  uint32_t sentUptimeMs; // Refreshed on every TX copy; original sample stays unchanged.
   int16_t productCenti;
   int16_t airCenti;
   uint16_t rhCenti;
@@ -36,9 +41,11 @@ struct __attribute__((packed)) Ack {
   uint16_t nodeId;
   uint32_t bootId;
   uint32_t seq;
+  uint8_t status; // ACCEPTED: queued/duplicate; BUSY: retain and retry.
   uint16_t crc;
 };
 
+static_assert(sizeof(Telemetry) == 48 && sizeof(Ack) == 20, "Protocol v2 layout changed");
 static_assert(sizeof(Telemetry) <= 250, "ESP-NOW payload too large");
 
 inline uint16_t crc16(const uint8_t *data, size_t size) {

@@ -47,7 +47,7 @@ Priority ตัวเลขสูงทำงานก่อนเมื่อ�
 
 Node data flow: SensorTask → latest-value Queue (1) → LidControlTask → outgoing Queue (4) → CommunicationTask → ring buffer (16) → ESP-NOW; LDR ISR → event Queue (8) → LidControlTask. ACK callback → ACK Queue (8) → CommunicationTask. Status/report ใช้ latest-value Queue ขนาด 1; LogTask ช้าไม่ขวางการควบคุม ข้อมูลรายงานที่ยังไม่ได้แสดงอาจถูกแทนที่ ส่วน outgoing Queue เต็มจะเพิ่ม Dropped
 
-Gateway data flow: ESP-NOW callback → RX Queue (32) → NodeDataTask → ACK + AI Queue (32) → AITask. Pending samples แยกต่อ Node (32) และ vehicle snapshot ใช้ state mutex เฉพาะช่วงสั้น; ไม่มี network/sensor I/O หรือ inference ใน mutex. AI Queue เต็มยัง ACK ข้อมูลที่รับเก็บแล้ว โดย sample นั้นมี risk unavailable; ไม่รายงานเป็นปกติ ผล AI ผูกกับ boot/seq ของ sample และไม่เขียนทับผลล่าสุดจากคนละ sample
+Gateway data flow: ESP-NOW callback → RX Queue (32) → NodeDataTask → ACK + AI Queue (32) → AITask. Pending samples แยกต่อ Node (64) และ vehicle snapshot ใช้ state mutex เฉพาะช่วงสั้น; ไม่มี network/sensor I/O หรือ inference ใน mutex. AI Queue เต็มยัง ACK ข้อมูลที่รับเก็บแล้ว โดย sample นั้นมี risk unavailable; ไม่รายงานเป็นปกติ ผล AI ผูกกับ boot/seq ของ sample และไม่เขียนทับผลล่าสุดจากคนละ sample
 
 ### กฎพัดลมสำหรับ prototype อุณหภูมิห้อง
 
@@ -81,3 +81,42 @@ E1 มี implementation แล้ว แต่ยังต้องเก็บ
 สาธิต E2: ปิดฝานิ่ง 2 นาทีแล้ว count ต้องไม่เพิ่ม → เปิดค้างอย่างน้อย 1 s และปิด ทำ 5 รอบ เทียบ count เพิ่ม 5 กับเวลาในวิดีโอ → ทดสอบบูตขณะเปิด (count 0) → ดู IRQ dropped ต้องเป็น 0 ในสภาพปกติ → ทำซ้ำระหว่าง Cloud reconnect และทดสอบปิดฝาในแสงภายนอกหลายระดับ หากระดับ GPIO ไม่ข้าม logic threshold ต้องแก้วงจร/ตำแหน่งรับแสง ไม่ใช่ลด debounce เพื่อกลบปัญหา
 
 Host tests ตรวจ state machine เท่านั้น ไม่ได้พิสูจน์ ISR/registers/ระดับแรงดันจริง ต้อง Upload และเก็บ log บนบอร์ดก่อนสรุป E2 ผ่านการสาธิต
+
+## Reliable delivery / E4 (protocol v2)
+
+ต้อง Upload Node และ Gateway พร้อมกัน: v2 ใช้ Telemetry 48 bytes และ ACK 20 bytes ฝั่งเก่า v1 จะถูกปฏิเสธอย่างชัดเจน ไม่ใช่เงียบ ๆ อ่าน struct ผิด ห้ามอ้างว่าผ่านการสาธิตจาก host tests/build เพียงอย่างเดียว
+
+### ACK และ buffer
+
+- Node ใช้ seq เดิมและ sample snapshot เดิมเมื่อ retry; สำเนาส่งอัปเดต sentUptimeMs, nodeDropped และ CRC ทุกครั้ง รอ ACK 500 ms สูงสุด 4 attempts ต่อรอบก่อนพัก 5 s การค้นหา channel อาจเริ่มรอบส่งใหม่เมื่อเปลี่ยน channel
+- ACK_ACCEPTED หมายถึง Gateway รับไว้ใน RAM หรือเป็น sample ซ้ำที่เคยรับแล้ว ไม่ได้หมายถึง Cloud เก็บแล้ว; ACK_BUSY หมายถึงยังไม่รับ Node ต้องคงหัวคิวและรอ 1 s ไม่สแกน channel เพียงเพราะ buffer เต็ม
+- Gateway คิวข้อมูล 64 samples ต่อ Node สูงสุด registry 16 Node; คิวเต็มไม่ทิ้งข้อมูลที่เคย ACK แล้ว แต่ตอบ BUSY retry ของ sample ล่าสุดที่เคยรับยัง ACK ได้แม้คิวเต็ม ส่วน seq ที่เก่ากว่านั้นจะไม่ถูกเพิ่มคิวและไม่ ACK ว่ารับแล้วหากยืนยันไม่ได้
+- Node ยังมี buffer 16 samples และ outgoing Queue 4; เกินความจุ Node ทิ้งเก่าสุดที่ยังไม่ ACK พร้อมเพิ่ม Dropped และส่ง node_dropped_total ขึ้น Cloud จึงไม่มีการรับประกัน zero loss เมื่อขาดเน็ตนานไม่จำกัด ที่ 1 Hz คิว Gateway ว่างเริ่มต้นรองรับประมาณ 64 s ต่อ Node ก่อน backpressure โดยความจุจริงขึ้นกับ backlog เดิม
+- Gateway dedup ด้วย node/MAC + boot/seq และจำ boot เก่า 4 รอบเพื่อกัน packet เก่าย้อนกลับมาทับสถานะ boot ล่าสุด ไม่ใช่การป้องกัน replay ทาง cryptography
+- Gateway เก็บสภาพรถย้อนหลังอีก 64 samples ที่ประมาณ 1 Hz เต็มแล้วปฏิเสธ sample รถใหม่และเพิ่ม vehicle_dropped; shock count ล่าสุดยังคงอยู่ในสถานะรถ
+- ทุกคิวเป็น RAM ไฟดับ/รีเซ็ต Gateway ข้อมูลที่ยังไม่ถึง broker หาย ไม่มี SD/flash journal และหลัง Gateway reboot ประวัติ dedup เดิมหาย
+
+### MQTT และเวลา
+
+ใช้ 256dpi/MQTT 2.5.2 บน WiFiClientSecure เดิม ส่ง QoS 1 แบบรอ matching broker PUBACK แล้วจึงลบหัวคิว หากล้มเหลวยังคง sample ไว้และ reconnect ทุกงานนี้อยู่ CloudTask core 0 priority ต่ำ ไม่ถือ mutex ระหว่างรอเครือข่าย
+
+Node ไม่ได้มี RTC/NTP ของตัวเอง: Gateway ประมาณเวลาสร้าง snapshot ด้วย `received_gateway_monotonic_ms − uint32(sentUptimeMs − uptimeMs)` แล้วแปลงผ่าน UTC anchor หลัง NTP พร้อม `timestamp_estimated=true` อายุจาก Node รวมเวลารอคิว/retry และรองรับ uptime wrap ภายในช่วงอายุ packet ที่ยอมรับ 24 h มีความคลาดเคลื่อนจาก ESP-NOW latency/NTP/clock drift จึงไม่ใช่ UTC ที่สอบเทียบจาก Node
+
+ถ้า Gateway ยังไม่ได้ sync NTP จะเก็บ monotonic timestamps ไว้และยังไม่ส่ง TLS เมื่อ sync แล้วค่อยคำนวณ ts รวม sample ที่เกิดก่อน Gateway boot ได้ Timestamp ของแต่ละ sample ถูกตรึงก่อนส่งครั้งแรก retry หลัง reconnect ใช้ ts เดิม
+
+Sample payload ใช้ Gateway API `{device:[{ts:unix_ms,values:{...}}]}`; สถานะ online/backlog ส่งแยกด้วยเวลาปัจจุบัน ไม่เอาสถานะปัจจุบันไปปนเวลาเก็บข้อมูลย้อนหลัง และผล AI ถูกผูกกับ boot/seq ของ sample เดิม รอ AI สูงสุด 500 ms ก่อนอนุญาตส่ง unavailable
+
+QoS 1 เป็น at-least-once ถึง broker: หาก PUBACK หาย อาจส่งซ้ำได้ ไม่ใช่ exactly-once และไม่ใช่ใบรับรองว่า ThingsBoard rule chain/database/dashboard ประมวลผลเสร็จแล้ว ต้องตรวจข้อมูลปลายทางจริงด้วย boot_id/seq/ts
+
+### สาธิต E4
+
+1. ใช้ 2 Node IDs ต่างกันและ protocol v2 ทั้งหมด เก็บ seq/boot_id/ts จาก ThingsBoard ก่อนทดสอบ
+2. ปิดเฉพาะทางออก Internet 30 s โดยคง AP/Wi-Fi ไว้: Sensor/พัดลม/ACK ต้องทำงานต่อ cloud_backlog เพิ่ม แล้วเปิด Internet ตรวจ backlog ลดและ boot/seq ที่รับไว้ถูกส่งย้อนหลัง ts ต้องเป็นช่วงที่เกิดจริง ไม่ใช่เวลา reconnect ทั้งหมด
+3. ปิด Gateway ชั่วคราวเพื่อสาธิต ACK timeout/retry และ Node buffer ต้องแยกจากการตัด Internet และไม่อ้างว่าข้อมูล RAM ที่ Gateway รับไว้ก่อนปิดจะรอดไฟดับ
+4. ทดสอบเกินความจุ: Gateway หยุดรับใหม่ด้วย BUSY ไม่เอาข้อมูลหัวคิวที่ ACK แล้วออกเอง; Node ที่เต็มแสดง Dropped และตรวจ node_dropped_total หลังกลับมา
+5. ตัดเครือข่ายขณะ publish/PUBACK: หัวคิวต้องคงเดิมจนยืนยันได้ อาจมี duplicate ถึง broker ตรวจด้วย identity ไม่ใช่นับจำนวนข้อความอย่างเดียว
+6. บูต Node ใหม่ seq เริ่มใหม่แต่ boot_id ต้องเปลี่ยน ทดสอบ 2 Node พร้อมกัน ไม่ให้ state/AI/ข้อมูลย้อนหลังปนกัน
+
+Host tests ตรวจ CRC, layouts, dedup, queue overflow/backpressure, simulated PUBACK confirmation และการคำนวณเวลา ไม่ได้แทนการทดสอบ broker/TLS/ThingsBoard จริง เก็บ screenshot/log ของแต่ละกรณีก่อนสรุป E4 ผ่าน
+
+อ้างอิง: https://github.com/256dpi/arduino-mqtt/tree/v2.5.2 และ https://thingsboard.io/docs/reference/gateway-mqtt-api/
