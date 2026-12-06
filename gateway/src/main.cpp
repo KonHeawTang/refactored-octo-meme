@@ -171,9 +171,12 @@ void processRadio() {
     xSemaphoreGive(stateMutex);
     sendAck(f.mac, f.p);
     if (!duplicate && f.p.seq % 8 == 1)
-      Serial.printf("RX node=%u seq=%lu near=%.2f fan=%d\n", f.p.nodeId,
-                    (unsigned long)f.p.seq, f.p.productCenti / 100.0f,
-                    !!(f.p.flags & FAN_ON));
+      Serial.printf("RX node=%u seq=%lu near=%.2f fan=%d | Lid=%s | Opened count=%lu | Open total=%lu.%03lus (node since boot)\n",
+                    f.p.nodeId, (unsigned long)f.p.seq, f.p.productCenti / 100.0f,
+                    !!(f.p.flags & FAN_ON), f.p.flags & LID_OPEN ? "OPEN" : "CLOSED",
+                    (unsigned long)f.p.lidCount,
+                    (unsigned long)(f.p.lidTotalMs / 1000),
+                    (unsigned long)(f.p.lidTotalMs % 1000));
   }
 }
 

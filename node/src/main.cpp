@@ -82,6 +82,10 @@ void printSensorReport() {
                 FAN_OUTPUT_ENABLED ? "" : " (output disabled)",
                 !radioReady ? "NOT READY" : connected ? "CONNECTED" : "SEARCHING",
                 (unsigned)count, (unsigned)QUEUE_CAPACITY, (unsigned long)dropped);
+  const uint32_t totalOpenMs = lidTotal + (lidOpen ? now - lidOpened : 0);
+  Serial.printf("Opened count=%lu | Open total=%lu.%03lus (since boot)\n",
+                (unsigned long)lidCount, (unsigned long)(totalOpenMs / 1000),
+                (unsigned long)(totalOpenMs % 1000));
   if (!productOk) Serial.println("! DS18B20: read failed or outside allowed range");
   if (!airOk) Serial.printf("! DHT: %s\n",
       rawDhtStatus < 0 ? "not read" : boxDht.getStatusString());
