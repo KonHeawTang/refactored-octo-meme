@@ -22,3 +22,13 @@ jobs:
         run: python -m pip install platformio==6.2.0
       - name: Compile firmware
         run: pio run -e ${{ matrix.environment }}
+
+  fan-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test fan hysteresis and fail-safe rules
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror tests/test_fan_control.cpp -o "$RUNNER_TEMP/fan-control-test"
+          "$RUNNER_TEMP/fan-control-test"

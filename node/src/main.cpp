@@ -11,6 +11,8 @@
 #include <math.h>
 #include "../include/settings.h"
 #include "protocol.h"
+#include "rtos_tasks.h"
+#include "fan_control.h"
 
 using namespace ColdBox;
 #ifndef LOG_RADIO_VERBOSE
@@ -30,7 +32,6 @@ constexpr uint32_t CHANNEL_DWELL_MS = 1400;
 constexpr uint32_t LINK_LOST_MS = 4000;
 constexpr uint8_t MAX_SCAN_CHANNEL = 11;
 constexpr uint32_t DHT_MS = 2200;
-constexpr uint32_t FAN_HOLD_MS = 3000;
 constexpr uint32_t LID_DEBOUNCE_MS = 100;
 constexpr size_t QUEUE_CAPACITY = 16;
 const uint8_t gatewayMac[6] = GATEWAY_MAC;
@@ -43,24 +44,44 @@ QueueHandle_t ackEvents = nullptr;
 Telemetry samples[QUEUE_CAPACITY] = {};
 size_t head = 0, count = 0;
 uint32_t bootId = 0, nextSeq = 0, dropped = 0;
-uint32_t lastSample = 0, lastDht = 0, lastTx = 0, nextRetry = 0;
-uint32_t lastRadioWarning = 0;
+uint32_t lastTx = 0, nextRetry = 0;
 uint32_t lastAckMs = 0, lastChannelHopMs = 0;
 uint8_t activeChannel = ESPNOW_CHANNEL;
 bool linkSeen = false;
 uint32_t lidEdge = 0, lidOpened = 0, lidTotal = 0, lidCount = 0;
-uint32_t warmSince = 0;
+FanController fanController;
 uint8_t sendAttempts = 0;
 bool waitingAck = false, radioReady = false, lidOpen = false, fanOn = false;
-float productC = NAN, airC = NAN, rh = NAN;
-bool productOk = false, airOk = false;
-float rawProductC = NAN, rawAirC = NAN, rawRh = NAN;
-int rawDhtStatus = -1;
-uint16_t gasRaw = 0;
-int ldrRaw = -1;
+float productC = NAN;
+bool productOk = false;
 uint32_t lastAckSeq = 0, txErrors = 0;
 struct LidEvent { uint32_t atMs; uint8_t level; };
 bool lidDebouncePending = false;
+
+// Single-owner task state crosses cores only as queue copies.
+struct SensorReading {
+  float nearC = NAN, airC = NAN, rh = NAN;
+  bool productOk = false, airOk = false;
+  uint16_t gas = 0;
+  int ldr = -1, dhtStatus = -1;
+  char dhtMessage[24] = "not read";
+  uint32_t atMs = 0;
+};
+struct LinkStatus {
+  bool connected = false;
+  uint16_t queued = 0;
+  uint32_t dropped = 0;
+};
+struct Report {
+  SensorReading sensor;
+  Telemetry sample;
+  LinkStatus link;
+  uint32_t producerDrops = 0;
+};
+QueueHandle_t sensorQueue = nullptr, outgoingQueue = nullptr;
+QueueHandle_t linkQueue = nullptr, reportQueue = nullptr;
+TaskHandle_t sensorHandle = nullptr, controlHandle = nullptr;
+TaskHandle_t communicationHandle = nullptr, logHandle = nullptr;
 
 int readLdrRaw() {
 #if LDR_ADC_PIN == 18
@@ -72,23 +93,22 @@ int readLdrRaw() {
 #endif
 }
 
-void printSensorReport() {
-  const uint32_t now = millis();
-  const bool connected = radioReady && linkSeen && now - lastAckMs < LINK_LOST_MS;
+void printSensorReport(const Report &r) {
+  const auto &p = r.sample;
   Serial.printf("\n[Node %u%s] Near=%.2fC | Air=%.1fC | RH=%.1f%% | Gas=%u ADC | LDR raw=%d\n",
-                NODE_ID, SIMULATED_SENSORS ? " SIM" : "", rawProductC, rawAirC, rawRh, gasRaw, ldrRaw);
+      NODE_ID, SIMULATED_SENSORS ? " SIM" : "", r.sensor.nearC,
+      r.sensor.airC, r.sensor.rh, r.sensor.gas, r.sensor.ldr);
   Serial.printf("Lid=%s | Fan cmd=%s%s | Gateway=%s | Queue=%u/%u | Dropped=%lu\n",
-                lidOpen ? "OPEN" : "CLOSED", fanOn ? "ON" : "OFF",
-                FAN_OUTPUT_ENABLED ? "" : " (output disabled)",
-                !radioReady ? "NOT READY" : connected ? "CONNECTED" : "SEARCHING",
-                (unsigned)count, (unsigned)QUEUE_CAPACITY, (unsigned long)dropped);
-  const uint32_t totalOpenMs = lidTotal + (lidOpen ? now - lidOpened : 0);
+      p.flags & LID_OPEN ? "OPEN" : "CLOSED", p.flags & FAN_ON ? "ON" : "OFF",
+      FAN_OUTPUT_ENABLED ? "" : " (output disabled)",
+      !radioReady ? "NOT READY" : r.link.connected ? "CONNECTED" : "SEARCHING",
+      r.link.queued, (unsigned)QUEUE_CAPACITY,
+      (unsigned long)(r.link.dropped + r.producerDrops));
   Serial.printf("Opened count=%lu | Open total=%lu.%03lus (since boot)\n",
-                (unsigned long)lidCount, (unsigned long)(totalOpenMs / 1000),
-                (unsigned long)(totalOpenMs % 1000));
-  if (!productOk) Serial.println("! DS18B20: read failed or outside allowed range");
-  if (!airOk) Serial.printf("! DHT: %s\n",
-      rawDhtStatus < 0 ? "not read" : boxDht.getStatusString());
+      (unsigned long)p.lidCount, (unsigned long)(p.lidTotalMs / 1000),
+      (unsigned long)(p.lidTotalMs % 1000));
+  if (!(p.flags & PRODUCT_OK)) Serial.println("! DS18B20: invalid or stale");
+  if (!(p.flags & AIR_OK)) Serial.printf("! DHT: invalid/stale (last read: %s)\n", r.sensor.dhtMessage);
 }
 
 bool macUnset(const uint8_t *mac) {
@@ -113,7 +133,6 @@ void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
 void setFan(bool on) {
   if (fanOn == on) return;
   fanOn = on;
-  Serial.printf("FAN %s\n", on ? "ON" : "OFF");
   if (FAN_OUTPUT_ENABLED)
     digitalWrite(FAN_PIN, on ? FAN_ACTIVE_LEVEL : !FAN_ACTIVE_LEVEL);
 }
@@ -135,22 +154,14 @@ void processLid() {
     if (open) {
       ++lidCount;
       lidOpened = now;
-      warmSince = 0;
       setFan(false);
     } else lidTotal += now - lidOpened;
   }
 }
 
 void controlFan(uint32_t now) {
-  if (lidOpen || !productOk) {
-    warmSince = 0;
-    setFan(false);
-  } else if (fanOn) {
-    if (productC <= 5.0f) setFan(false);
-  } else if (productC >= 6.0f) {
-    if (!warmSince) warmSince = now;
-    if (now - warmSince >= FAN_HOLD_MS) setFan(true);
-  } else warmSince = 0;
+  setFan(fanController.update(now, productC, productOk, lidOpen,
+      FAN_T_ON_C, FAN_T_OFF_C, FAN_HOLD_MS));
 }
 
 int16_t centi(float value) {
@@ -170,64 +181,97 @@ void enqueue(const Telemetry &sample) {
   ++count;
 }
 
-void sampleSensors(uint32_t now) {
+void sensorTask(void *) {
+  SensorReading r;
+  uint32_t dhtAt = 0;
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    const uint32_t now = millis();
 #if SIMULATED_SENSORS
-  const uint32_t phase = (now / 1000) % 45;
-  productC = phase < 15 ? 4.5f : phase < 30 ? 7.0f : 4.0f;
-  airC = productC + 1.0f;
-  rh = 70.0f;
-  rawProductC = productC;
-  rawAirC = airC;
-  rawRh = rh;
-  lastDht = now;
-  productOk = airOk = true;
+    const uint32_t phase = (now / 1000) % 45;
+    r.nearC = phase < 15 ? 24.0f : phase < 30 ? 32.0f : 24.0f;
+    r.airC = r.nearC + 1.0f;
+    r.rh = 70.0f;
+    r.productOk = r.airOk = true;
 #else
-  productSensor.requestTemperatures();
-  const float temp = productSensor.getTempCByIndex(0);
-  rawProductC = temp;
-  productOk = isfinite(temp) && temp > -55.0f && temp <= 80.0f;
-  if (productOk) productC = temp;
-  else productC = NAN;
-  if (!lastDht || now - lastDht >= DHT_MS) {
-    lastDht = now;
-    const TempAndHumidity air = boxDht.getTempAndHumidity();
-    const int dhtStatus = boxDht.getStatus();
-    rawAirC = air.temperature;
-    rawRh = air.humidity;
-    rawDhtStatus = dhtStatus;
-    airOk = isfinite(air.temperature) && isfinite(air.humidity) &&
-            air.humidity >= 0 && air.humidity <= 100 &&
-            dhtStatus == DHTesp::ERROR_NONE;
-    airC = airOk ? air.temperature : NAN;
-    rh = airOk ? air.humidity : NAN;
-  }
+    // This may wait for conversion; it never blocks control or radio tasks.
+    productSensor.requestTemperatures();
+    r.nearC = productSensor.getTempCByIndex(0);
+    r.productOk = isfinite(r.nearC) && r.nearC > -55.0f && r.nearC <= 80.0f;
+    if (!dhtAt || now - dhtAt >= DHT_MS) {
+      dhtAt = now;
+      const TempAndHumidity air = boxDht.getTempAndHumidity();
+      r.dhtStatus = boxDht.getStatus();
+      snprintf(r.dhtMessage, sizeof(r.dhtMessage), "%s", boxDht.getStatusString());
+      r.airC = air.temperature;
+      r.rh = air.humidity;
+      r.airOk = isfinite(r.airC) && isfinite(r.rh) && r.rh >= 0 && r.rh <= 100 &&
+                r.dhtStatus == DHTesp::ERROR_NONE;
+    }
 #endif
-  gasRaw = SIMULATED_SENSORS ? 650 : analogRead(GAS_PIN);
-  ldrRaw = readLdrRaw();
-  controlFan(millis());
-  if (!radioReady) {
-    printSensorReport();
-    return;
+    r.gas = SIMULATED_SENSORS ? 650 : analogRead(GAS_PIN);
+    r.ldr = readLdrRaw();
+    r.atMs = millis();
+    xQueueOverwrite(sensorQueue, &r); // Latest reading wins; never block sensing.
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(SAMPLE_MS));
   }
-  Telemetry p = {};
-  p.magic = DATA_MAGIC;
-  p.version = VERSION;
-  p.projectTag = PROJECT_TAG;
-  p.nodeId = NODE_ID;
-  p.bootId = bootId;
-  p.seq = ++nextSeq;
-  p.uptimeMs = millis();
-  p.productCenti = productOk ? centi(productC) : MISSING_CENTI;
-  p.airCenti = airOk ? centi(airC) : MISSING_CENTI;
-  p.rhCenti = airOk ? (uint16_t)lroundf(rh * 100.0f) : 0;
-  p.gasRaw = gasRaw;
-  p.lidCount = lidCount;
-  p.lidTotalMs = lidTotal + (lidOpen ? millis() - lidOpened : 0);
-  p.flags = (productOk ? PRODUCT_OK : 0) | (airOk ? AIR_OK : 0) |
-            (lidOpen ? LID_OPEN : 0) | (fanOn ? FAN_ON : 0);
-  seal(p);
-  enqueue(p);
-  printSensorReport();
+}
+
+void lidControlTask(void *) {
+  SensorReading latest;
+  bool haveReading = false;
+  uint32_t lastReport = millis(), producerDrops = 0;
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    processLid();
+    SensorReading incoming;
+    if (xQueueReceive(sensorQueue, &incoming, 0) == pdTRUE) {
+      latest = incoming;
+      haveReading = true;
+    }
+    const uint32_t now = millis();
+    const bool fresh = haveReading && now - latest.atMs <= SENSOR_STALE_MS;
+    productC = latest.nearC;
+    productOk = fresh && latest.productOk;
+    controlFan(now);
+    if (now - lastReport >= SAMPLE_MS) {
+      lastReport = now;
+      Telemetry p = {};
+      p.magic = DATA_MAGIC; p.version = VERSION; p.projectTag = PROJECT_TAG;
+      p.nodeId = NODE_ID; p.bootId = bootId; p.seq = ++nextSeq;
+      p.uptimeMs = now;
+      p.productCenti = productOk ? centi(latest.nearC) : MISSING_CENTI;
+      p.airCenti = fresh && latest.airOk ? centi(latest.airC) : MISSING_CENTI;
+      p.rhCenti = fresh && latest.airOk ? (uint16_t)lroundf(latest.rh * 100.0f) : 0;
+      p.gasRaw = latest.gas;
+      p.lidCount = lidCount;
+      p.lidTotalMs = lidTotal + (lidOpen ? now - lidOpened : 0);
+      p.flags = (productOk ? PRODUCT_OK : 0) | (fresh && latest.airOk ? AIR_OK : 0) |
+                (lidOpen ? LID_OPEN : 0) | (fanOn ? FAN_ON : 0);
+      seal(p);
+      if (radioReady && xQueueSend(outgoingQueue, &p, 0) != pdTRUE) ++producerDrops;
+      Report report;
+      report.sensor = latest; report.sample = p; report.producerDrops = producerDrops;
+      xQueuePeek(linkQueue, &report.link, 0);
+      xQueueOverwrite(reportQueue, &report);
+    }
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+  }
+}
+
+void logTask(void *) {
+  Report r;
+  uint32_t lastStats = millis();
+  for (;;) {
+    if (xQueueReceive(reportQueue, &r, portMAX_DELAY) == pdTRUE) printSensorReport(r);
+    if (millis() - lastStats >= 30000) {
+      lastStats = millis();
+      logTaskStack("SensorTask", sensorHandle);
+      logTaskStack("LidControlTask", controlHandle);
+      logTaskStack("CommunicationTask", communicationHandle);
+      logTaskStack("LogTask", logHandle);
+    }
+  }
 }
 
 void popHead() {
@@ -301,6 +345,20 @@ void communication(uint32_t now) {
                   activeChannel, sendAttempts, (int)result);
 }
 
+void communicationTask(void *) {
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    Telemetry p;
+    while (xQueueReceive(outgoingQueue, &p, 0) == pdTRUE) enqueue(p);
+    if (radioReady) communication(millis());
+    LinkStatus link;
+    link.connected = radioReady && linkSeen && millis() - lastAckMs < LINK_LOST_MS;
+    link.queued = count; link.dropped = dropped;
+    xQueueOverwrite(linkQueue, &link);
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -308,13 +366,18 @@ void setup() {
   pinMode(LDR_ADC_PIN, INPUT);
   analogReadResolution(12);
   analogSetPinAttenuation(LDR_ADC_PIN, ADC_11db);
-  pinMode(FAN_PIN, OUTPUT);
   digitalWrite(FAN_PIN, !FAN_ACTIVE_LEVEL);
+  pinMode(FAN_PIN, OUTPUT);
   lidOpen = digitalRead(LID_PIN) == LID_OPEN_LEVEL;
   if (lidOpen) { lidCount = 1; lidOpened = millis(); }
   lidEvents = xQueueCreate(8, sizeof(LidEvent));
   ackEvents = xQueueCreate(8, sizeof(Ack));
-  if (!lidEvents || !ackEvents) { Serial.println("Queue allocation failed"); return; }
+  sensorQueue = xQueueCreate(1, sizeof(SensorReading));
+  outgoingQueue = xQueueCreate(4, sizeof(Telemetry));
+  linkQueue = xQueueCreate(1, sizeof(LinkStatus));
+  reportQueue = xQueueCreate(1, sizeof(Report));
+  if (!lidEvents || !ackEvents || !sensorQueue || !outgoingQueue || !linkQueue || !reportQueue)
+    abort();
   attachInterrupt(digitalPinToInterrupt(LID_PIN), lidIsr, CHANGE);
 #if !SIMULATED_SENSORS
   productSensor.begin();
@@ -323,41 +386,32 @@ void setup() {
   boxDht.setup(DHT_PIN, DHTesp::DHT11);
   analogSetPinAttenuation(GAS_PIN, ADC_11db);
 #endif
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect();
-  WiFi.setSleep(false);
-  Serial.printf("Node %u STA MAC=%s\n", NODE_ID, WiFi.macAddress().c_str());
-  if (macUnset(gatewayMac)) {
-    Serial.println("Set GATEWAY_MAC in include/config.h, then reflash.");
-    return;
-  }
-  if (esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE) != ESP_OK ||
-      esp_now_init() != ESP_OK) { Serial.println("ESP-NOW init failed"); return; }
-  esp_now_register_recv_cb(onReceive);
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, gatewayMac, 6);
-  peer.channel = 0; // Send on the Node's current channel while scanning.
-  peer.ifidx = WIFI_IF_STA;
-  if (esp_now_add_peer(&peer) != ESP_OK) {
-    Serial.println("Gateway peer add failed"); return;
-  }
   bootId = esp_random();
-  radioReady = true;
-  lastSample = millis();
-  lastChannelHopMs = lastSample;
-  Serial.printf("Node ready; starting channel=%u auto-scan=1..%u simulated=%d\n",
-                activeChannel, MAX_SCAN_CHANNEL,
-                SIMULATED_SENSORS);
+  if (WiFi.mode(WIFI_STA)) {
+    WiFi.disconnect();
+    WiFi.setSleep(false);
+    Serial.printf("Node %u STA MAC=%s\n", NODE_ID, WiFi.macAddress().c_str());
+    if (!macUnset(gatewayMac) &&
+        esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE) == ESP_OK &&
+        esp_now_init() == ESP_OK) {
+      esp_now_peer_info_t peer = {};
+      memcpy(peer.peer_addr, gatewayMac, 6);
+      peer.channel = 0;
+      peer.ifidx = WIFI_IF_STA;
+      if (esp_now_add_peer(&peer) == ESP_OK) {
+        esp_now_register_recv_cb(onReceive);
+        radioReady = true;
+      }
+    }
+  }
+  if (!radioReady) Serial.println("Radio unavailable: local sensing/fan remain active");
+  lastChannelHopMs = millis();
+  Serial.printf("Fan thresholds: ON >= %.1fC for %lums; OFF <= %.1fC; stale > %lums\n",
+      FAN_T_ON_C, (unsigned long)FAN_HOLD_MS, FAN_T_OFF_C, (unsigned long)SENSOR_STALE_MS);
+  startTaskChecked(sensorTask, "SensorTask", 4096, 1, &sensorHandle, 1);
+  startTaskChecked(lidControlTask, "LidControlTask", 4096, 3, &controlHandle, 1);
+  startTaskChecked(communicationTask, "CommunicationTask", 4096, 2, &communicationHandle, 0);
+  startTaskChecked(logTask, "LogTask", 4096, 1, &logHandle, 0);
 }
 
-void loop() {
-  if (!lidEvents) { delay(1000); return; }
-  processLid();
-  const uint32_t now = millis();
-  if (now - lastSample >= SAMPLE_MS) {
-    lastSample = now;
-    sampleSensors(now);
-  }
-  if (radioReady) communication(millis());
-  delay(5);
-}
+void loop() { vTaskDelay(pdMS_TO_TICKS(1000)); }

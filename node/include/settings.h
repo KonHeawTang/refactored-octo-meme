@@ -5,3 +5,17 @@
 #else
 #include "config.example.h"
 #endif
+
+#ifndef FAN_T_ON_C
+#define FAN_T_ON_C 30.0f
+#endif
+#ifndef FAN_T_OFF_C
+#define FAN_T_OFF_C 25.0f
+#endif
+#ifndef FAN_HOLD_MS
+#define FAN_HOLD_MS 3000u
+#endif
+#ifndef SENSOR_STALE_MS
+#define SENSOR_STALE_MS 3000u
+#endif
+static_assert(FAN_T_OFF_C < FAN_T_ON_C, "Fan hysteresis requires OFF < ON");

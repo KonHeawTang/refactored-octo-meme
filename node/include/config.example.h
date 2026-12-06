@@ -16,3 +16,9 @@
 #define LID_OPEN_LEVEL LOW
 #define FAN_OUTPUT_ENABLED 0
 #define FAN_ACTIVE_LEVEL LOW
+
+// Prototype room-temperature fan rule; adapt to the product before cold-chain use.
+#define FAN_T_ON_C 30.0f
+#define FAN_T_OFF_C 25.0f
+#define FAN_HOLD_MS 3000u
+#define SENSOR_STALE_MS 3000u

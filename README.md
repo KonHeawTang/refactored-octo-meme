@@ -26,4 +26,39 @@ pio run -e gateway
 ใช้ `node-native-usb` / `gateway-native-usb` หากบอร์ดใช้ native USB CDC
 ไฟล์ `config.h` เป็นค่าของเครื่องนี้และไม่ขึ้น Git; แชร์เฉพาะ `config.example.h`
 
-ยังเป็นต้นแบบ: ใช้ RAM buffer, ESP-NOW ยังไม่เข้ารหัส และผล risk เป็นกฎทดสอบ ยังไม่มี Random Forest บน MCU
+ยังเป็นต้นแบบ: ใช้ RAM buffer และ ESP-NOW ยังไม่เข้ารหัส สาขา train-model มี RF inference บน Gateway แต่ยังต้องตรวจความตรงกันของ features กับโมเดลที่ฝึกใหม่ ผลนี้ยังไม่ใช่การรับรองความสดสินค้า
+
+## FreeRTOS / E1
+
+AI อยู่เฉพาะ Gateway; Node ควบคุมพัดลมด้วยกฎจาก DS18B20 และฝาโดยตรง
+
+| บอร์ด | Task | Core | Priority | Stack (bytes) | หน้าที่ |
+|---|---|---:|---:|---:|---|
+| Node | CommunicationTask | 0 | 2 | 4096 | ส่ง ESP-NOW, ACK/retry, channel scan และ ring buffer |
+| Node | LogTask | 0 | 1 | 4096 | Serial และสถิติ stack |
+| Node | LidControlTask | 1 | 3 | 4096 | รับ LDR events, debounce, คุมพัดลมทุก 10 ms, สร้าง telemetry ทุก 1 s |
+| Node | SensorTask | 1 | 1 | 4096 | DS18B20/MQ/LDR ทุกประมาณ 1 s; DHT อ่านใหม่เมื่อครบอย่างน้อย 2.2 s |
+| Gateway | NodeDataTask | 0 | 3 | 4096 | ตรวจ packet, dedup, เก็บ sample และตอบ ACK ก่อนส่งงาน AI |
+| Gateway | CloudTask | 0 | 1 | 8192 | MQTT/TLS/reconnect; ไม่ถือ state mutex ระหว่างรอเครือข่าย |
+| Gateway | VehicleSensorTask | 1 | 2 | 4096 | DHT/I2C; ตรวจรอบทุก 20 ms (อัตรา acquisition เดิมยังคงอยู่) |
+| Gateway | AITask | 1 | 1 | 8192 | รับ sample จาก Queue และ inference นอก state mutex |
+
+Priority ตัวเลขสูงทำงานก่อนเมื่อพร้อมรัน การแบ่ง core เป็นของ tasks แอป ไม่ได้ย้าย system tasks ของ Wi-Fi/FreeRTOS ทั้งหมด การอ่าน sensor และ AI ยังคงเป็นคนละ task แม้อยู่ core เดียวกัน
+
+Node data flow: SensorTask → latest-value Queue (1) → LidControlTask → outgoing Queue (4) → CommunicationTask → ring buffer (16) → ESP-NOW; LDR ISR → event Queue (8) → LidControlTask. ACK callback → ACK Queue (8) → CommunicationTask. Status/report ใช้ latest-value Queue ขนาด 1; LogTask ช้าไม่ขวางการควบคุม ข้อมูลรายงานที่ยังไม่ได้แสดงอาจถูกแทนที่ ส่วน outgoing Queue เต็มจะเพิ่ม Dropped
+
+Gateway data flow: ESP-NOW callback → RX Queue (32) → NodeDataTask → ACK + AI Queue (32) → AITask. Pending samples แยกต่อ Node (32) และ vehicle snapshot ใช้ state mutex เฉพาะช่วงสั้น; ไม่มี network/sensor I/O หรือ inference ใน mutex. AI Queue เต็มยัง ACK ข้อมูลที่รับเก็บแล้ว โดย sample นั้นมี risk unavailable; ไม่รายงานเป็นปกติ ผล AI ผูกกับ boot/seq ของ sample และไม่เขียนทับผลล่าสุดจากคนละ sample
+
+### กฎพัดลมสำหรับ prototype อุณหภูมิห้อง
+
+ปรับได้ใน node/include/config.h: FAN_T_ON_C=30.0f, FAN_T_OFF_C=25.0f, FAN_HOLD_MS=3000u, SENSOR_STALE_MS=3000u หาก config เดิมไม่มีจะใช้ค่าเริ่มต้นนี้ เปิดเมื่อ DS18B20 ≥30°C ต่อเนื่อง 3 s; ปิดเมื่อ ≤25°C; ช่วงกลางคงสถานะ ฝาเปิด/DS invalid/ข้อมูล sensor เก่าเกิน 3 s สั่ง OFF โดยไม่รอ Gateway. ไม่ใช่เกณฑ์รักษาความเย็นสินค้า และ FAN_OUTPUT_ENABLED ต้องตรงกับการทดลองจริง
+
+### สาธิต E1 หลัง Upload
+
+1. ใช้ branch train-model ตรวจ Node ID/MAC และ config ของแต่ละบอร์ด ก่อน Upload; Gateway ตั้ง VEHICLE_DHT_MODEL เป็น DHT11 และเลือก SIMULATED_VEHICLE_SENSORS ตามที่ต้องการ ไม่ได้เปลี่ยน secrets/config ส่วนตัวให้อัตโนมัติ
+2. เก็บ boot log `[RTOS]` ให้เห็น core/priority/stack; ทุก 30 s มี min_free_stack เป็น bytes ค่าเริ่มต้น stack ยังต้องปรับจากผลรันจริง
+3. เปิด 2 Nodes + Gateway พร้อมกัน ปิดอินเทอร์เน็ตโดยคง AP ไว้: Node ต้องอ่าน/คุมฝาต่อ และ Gateway ต้องรับ/ตอบ ACK ขณะ Cloud reconnect (หากปิด AP ด้วยจะเป็นอีกกรณีเรื่อง channel/re-discovery)
+4. เปิดฝาระหว่าง DS conversion/Cloud reconnect: พัดลมต้องสั่ง OFF หลัง debounce โดยไม่รอ sensor read หรือ AI เปรียบเทียบเหตุการณ์จริงกับ Serial/วิดีโอ ความหน่วงจริงยังต้องวัดบนบอร์ด
+5. ทดสอบ DS หลุด/ข้อมูลค้างให้พัดลม OFF ตรวจ stack ไม่ใกล้หมด ไม่มี watchdog/reset และเก็บ log ต่อเนื่อง ไม่อ้างว่า hardware ผ่านจาก compile อย่างเดียว
+
+E1 มี implementation แล้ว แต่ยังต้องเก็บหลักฐานทดสอบบอร์ดจริง ส่วน E2/E4/E5/E7 ยังมีรายการตรวจและแก้แยกต่างหาก
