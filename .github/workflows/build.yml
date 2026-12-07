@@ -22,6 +22,11 @@ jobs:
         run: python -m pip install platformio==6.2.0
       - name: Compile firmware
         run: pio run -e ${{ matrix.environment }}
+      - name: Compile real Gateway sensor path using example settings
+        if: matrix.environment == 'gateway'
+        run: |
+          python -c "from pathlib import Path; p=Path('gateway/include'); s=(p/'config.example.h').read_text(); (p/'config.h').write_text(s.replace('#define SIMULATED_VEHICLE_SENSORS 1', '#define SIMULATED_VEHICLE_SENSORS 0'))"
+          pio run -e gateway
 
   fan-control:
     runs-on: ubuntu-latest
@@ -72,3 +77,21 @@ jobs:
           mkdir -p "$E5_TLS_FIXTURE_DIR"
           openssl req -x509 -newkey rsa:2048 -nodes -keyout "$E5_TLS_FIXTURE_DIR/key.pem" -out "$E5_TLS_FIXTURE_DIR/cert.pem" -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost > "$E5_TLS_FIXTURE_DIR/openssl.log" 2>&1
           python -m unittest discover -s tests -p "test_cloud_probe*.py" -v
+
+  ai-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test causal features, sampling gaps, model smoke and artifact hashes
+        run: |
+          g++ -std=c++11 -Wall -Wextra -Werror tests/test_ai_features.cpp -o "$RUNNER_TEMP/ai-model-test"
+          "$RUNNER_TEMP/ai-model-test"
+          python - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path('.')
+          manifest = json.loads((root / 'AI/model_manifest.json').read_text())
+          for name, model in manifest['models'].items():
+              data = (root / 'gateway/include' / name).read_bytes()
+              assert hashlib.sha256(data).hexdigest() == model['sha256'], name
+          PY

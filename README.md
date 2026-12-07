@@ -26,7 +26,7 @@ pio run -e gateway
 ใช้ `node-native-usb` / `gateway-native-usb` หากบอร์ดใช้ native USB CDC
 ไฟล์ `config.h` เป็นค่าของเครื่องนี้และไม่ขึ้น Git; แชร์เฉพาะ `config.example.h`
 
-ยังเป็นต้นแบบ: ใช้ RAM buffer และ ESP-NOW ยังไม่เข้ารหัส สาขา train-model มี RF inference บน Gateway แต่ยังต้องตรวจความตรงกันของ features กับโมเดลที่ฝึกใหม่ ผลนี้ยังไม่ใช่การรับรองความสดสินค้า
+ยังเป็นต้นแบบ: ใช้ RAM buffer และ ESP-NOW ยังไม่เข้ารหัส Gateway รวม RF กล่องและ motion ของเพื่อนแล้ว แต่ยังต้องตรวจ PC/ESP32 parity และทดสอบกับข้อมูลใหม่ ผลนี้ยังไม่ใช่การรับรองความสดสินค้า
 
 ## FreeRTOS / E1
 
@@ -40,7 +40,8 @@ AI อยู่เฉพาะ Gateway; Node ควบคุมพัดลม�
 | Node | SensorTask | 1 | 1 | 4096 | DS18B20/MQ/LDR ทุกประมาณ 1 s; DHT อ่านใหม่เมื่อครบอย่างน้อย 2.2 s |
 | Gateway | NodeDataTask | 0 | 3 | 4096 | ตรวจ packet, dedup, เก็บ sample และตอบ ACK ก่อนส่งงาน AI |
 | Gateway | CloudTask | 0 | 1 | 8192 | MQTT/TLS/reconnect; ไม่ถือ state mutex ระหว่างรอเครือข่าย |
-| Gateway | VehicleSensorTask | 1 | 2 | 4096 | DHT/I2C; ตรวจรอบทุก 20 ms (อัตรา acquisition เดิมยังคงอยู่) |
+| Gateway | MpuSampleTask | 1 | 2 | 4096 | MPU 50 Hz และ feature window ส่ง Queue ไป AITask |
+| Gateway | VehicleSensorTask | 1 | 1 | 4096 | DHT11 ทุก 2.2 s และ vehicle snapshot ทุก 1 s |
 | Gateway | AITask | 1 | 1 | 8192 | รับ sample จาก Queue และ inference นอก state mutex |
 
 Priority ตัวเลขสูงทำงานก่อนเมื่อพร้อมรัน การแบ่ง core เป็นของ tasks แอป ไม่ได้ย้าย system tasks ของ Wi-Fi/FreeRTOS ทั้งหมด การอ่าน sensor และ AI ยังคงเป็นคนละ task แม้อยู่ core เดียวกัน
@@ -158,3 +159,28 @@ py tools/check_cloud_tls.py --host mqtt-test.aimlxv.dev --port 8883 --ca "C:/pat
 5. คืนค่าจริง ทดสอบ reconnect เก็บ log เฉพาะ error/status ห้ามถ่าย secret ใน config/Terminal ลงหลักฐาน
 
 Host tests/เครื่องมือ Windows ไม่ใช่หลักฐานว่า ESP32 ผ่านทุกกรณีจริง ต้อง Upload Gateway และทำรายการบนบอร์ดก่อนสรุป E5 สาธิตผ่าน
+
+
+## Gateway AI / E7 — friend models on the current main architecture
+
+ใช้โมเดลจริงจาก `train-model` commit `786d927` ทั้งสองไฟล์โดยไม่แก้ต้นไม้และไม่ฝึกใหม่ (`AI/model_manifest.json` บันทึก SHA-256) ชื่อ `node_model.py` หมายถึงโมเดลข้อมูลกล่อง ไม่ได้รัน AI บน Node; inference ทั้งสองตัวอยู่ใน Gateway AITask เท่านั้น สคริปต์ฝึกของเพื่อนถูกเก็บไว้ โดยเปลี่ยน display เป็น print เพื่อเปิดจาก Python ปกติได้ ยังต้องเตรียม datav2 และ dependencies เอง
+
+| Core | Task | Priority | หน้าที่ |
+|---|---|---|---|
+| 0 | NodeDataTask / CloudTask | 3 / 1 | ESP-NOW + ACK/BUSY / verified TLS + QoS1 replay |
+| 1 | MpuSampleTask | 2 | อ่าน MPU 50 Hz และสร้างหน้าต่าง 25 samples ส่ง Queue ทุก 10 samples |
+| 1 | VehicleSensorTask / AITask | 1 / 1 | DHT11 + snapshot รถ 1 Hz / รัน RF ทั้งสองตัวโดยไม่ถือ mutex |
+
+- Box RF: float 8 features ตามลำดับใน `AI/node_model.py`; เก็บ baseline ก๊าซคงที่จาก 60 วินาทีแรกที่ normalize เป็น 1 Hz ก่อนเริ่มทำนาย แยก history ต่อ Node/boot; mean 30 samples และ diff(30) ใช้ข้อมูลย้อนหลัง 31 samples ค่าขาดช่วงสั้นใช้ forward-fill สูงสุด 4 วินาที เกินนั้นเริ่ม warm-up ใหม่
+- การรอ baseline นี้ไม่ใช่การอุ่น heater ของ MQ-135 ต้องให้เซนเซอร์เสถียรก่อนเริ่มรอบทดลอง อีกทั้ง Node ปัจจุบันส่ง gas snapshot 1 Hz ขณะที่ข้อมูลฝึกเฉลี่ย gas จาก collector 20 Hz จึงยังมีความต่างด้าน sampling ที่ต้องประเมินกับข้อมูลจริง
+- Shock RF: float 7 features ตรงสูตรและหน่วยของเพื่อน; MPU +/-8 g (4096 LSB/g), gyro +/-500 dps (65.5 LSB/dps), DLPF/ODR ตรง collector หน้าต่างที่อ่านขาด ช้าเกิน 35 ms หรือถี่กว่า 10 ms จะเริ่มใหม่ ไม่เชื่อมข้อมูลคนละช่วงเข้าด้วยกัน
+- ระหว่าง warm-up/เซนเซอร์เสีย/ผลหมดอายุ ส่ง risk หรือ motion เป็น null พร้อม source=rf_unavailable ไม่แทนด้วย Normal; กรองผล inference เก่าหลัง MPU reconnect และนับ Queue drops ได้
+- Motion class: 0 Still / 1 Motion / 2 Shock; นับ shock_count เมื่อผล RF เปลี่ยนเข้า class 2, ไม่ใช่ตั้ง threshold g เพื่อจำแนกแทนโมเดล
+- เพิ่ม vehicle_motion_class, vehicle_motion_valid, vehicle_peak_g, vehicle_shock_source, vehicle_shock_infer_us และ shock_ai_queue_dropped; peak คือค่าสูงสุดของหน้าต่างที่ประมวลผลตั้งแต่ snapshot ที่เข้าคิวได้ครั้งก่อน ไม่ใช่ค่า peak ของแต่ละกล่อง และอาจพลาดแรงสั้นกว่าการสุ่มตัวอย่าง
+- Node firmware, protocol v2, local fan rules, E2 interrupt, E4 buffer/PUBACK และ E5 certificate verification ใช้ของ main ต่อไป
+
+ทดสอบ: `tests/test_ai_features.cpp` ตรวจ features, ทศนิยม, baseline, ช่องว่างเวลา, event latch และ smoke โมเดลจริง; CI ตรวจ hash ของ artifacts ด้วย ผลเหล่านี้ยังไม่ใช่ sklearn-vs-ESP32 parity หรือความแม่นยำบนข้อมูลใหม่
+
+สาธิตบนบอร์ด: เปิด Gateway + 2 Node → รอ baseline ประมาณ 60 s ต่อ Node → เห็น rf_risk และ infer_us → วาง MPU นิ่ง/ขยับ/เขย่า เทียบ class, count และ peak ใน log/ThingsBoard → ถอด MPU ต้องได้ Unavailable และต่อกลับต้องสะสมหน้าต่างใหม่ → ตัด Internet ชั่วคราวแล้วตรวจ replay พร้อม event/ts เดิม
+
+ข้อจำกัดโมเดลของเพื่อนยังคงเดิม: shock labels สร้างจาก threshold ในข้อมูลฝึก, การแบ่ง test ยังอยู่ใน session เดิมและมีหน้าต่างซ้อนตรงรอยแบ่ง ยังต้องให้ผู้ฝึกปรับการประเมิน/ส่ง parity vectors และวัด inference/stack/jitter บน ESP32 ก่อนอ้าง E7 ผ่านหรือพร้อม production
