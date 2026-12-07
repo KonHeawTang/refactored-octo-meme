@@ -1,0 +1,2271 @@
+{
+    "title": "Smart Cold-Box Monitor Platform",
+    "name": "Smart Cold-Box Monitor Platform",
+    "image": "tb-image;/api/images/tenant/download20260105233211 (1).png",
+    "mobileHide": false,
+    "mobileOrder": null,
+    "configuration": {
+      "description": "Native value + history cards; fixed gateway overview; scalable Node row selection; colored status and explicit last-known states. Last cloud activity is server activity, not sample age or proof of ESP-NOW delivery. Check each card update age during replay. Freshness display window: 2 minutes. Counts/durations are since Node boot. No synthetic telemetry.",
+      "widgets": {
+        "9cc2d361-b32a-4d49-ba29-6a1963228aaa": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 8,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "device",
+                "name": "",
+                "deviceId": "2e0d8310-dd47-11f1-87ae-817b65c87c03",
+                "dataKeys": [
+                  {
+                    "name": "vehicle_temp_c",
+                    "type": "timeseries",
+                    "label": "Vehicle · Air temperature",
+                    "color": "#2563eb",
+                    "settings": {},
+                    "units": "°C",
+                    "decimals": 1
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "vehicle_temp_c",
+                    "type": "timeseries",
+                    "label": "Vehicle · Air temperature",
+                    "color": "#2563eb",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#2563eb",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "°C",
+                    "decimals": 1,
+                    "aggregationType": "NONE"
+                  }
+                ]
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityName}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#2563eb",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Vehicle · Air temperature",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "Latest stored reading and history. Check Last update before using this value as current.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 1,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 0,
+          "col": 0,
+          "id": "9cc2d361-b32a-4d49-ba29-6a1963228aaa"
+        },
+        "adb5667b-35b7-411e-a605-76a767ea57c5": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 8,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "device",
+                "name": "",
+                "deviceId": "2e0d8310-dd47-11f1-87ae-817b65c87c03",
+                "dataKeys": [
+                  {
+                    "name": "vehicle_rh_pct",
+                    "type": "timeseries",
+                    "label": "Vehicle · Humidity",
+                    "color": "#0891b2",
+                    "settings": {},
+                    "units": "%",
+                    "decimals": 1
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "vehicle_rh_pct",
+                    "type": "timeseries",
+                    "label": "Vehicle · Humidity",
+                    "color": "#0891b2",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#0891b2",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "%",
+                    "decimals": 1,
+                    "aggregationType": "NONE"
+                  }
+                ]
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityName}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#0891b2",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Vehicle · Humidity",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "Latest stored reading and history. Check Last update before using this value as current.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 1,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 0,
+          "col": 8,
+          "id": "adb5667b-35b7-411e-a605-76a767ea57c5"
+        },
+        "cbca9c98-1008-49ad-b91b-136ac822b55d": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 8,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "device",
+                "name": "",
+                "deviceId": "2e0d8310-dd47-11f1-87ae-817b65c87c03",
+                "dataKeys": [
+                  {
+                    "name": "vehicle_shock_count",
+                    "type": "timeseries",
+                    "label": "Vehicle · Recorded shock events",
+                    "color": "#d97706",
+                    "settings": {},
+                    "units": "",
+                    "decimals": 0
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "vehicle_shock_count",
+                    "type": "timeseries",
+                    "label": "Vehicle · Recorded shock events",
+                    "color": "#d97706",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#d97706",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "",
+                    "decimals": 0,
+                    "aggregationType": "NONE"
+                  }
+                ]
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityName}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#d97706",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Vehicle · Recorded shock events",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "Recorded events at the gateway mounting point; not the impact received by every box.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 0,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 0,
+          "col": 16,
+          "id": "cbca9c98-1008-49ad-b91b-136ac822b55d"
+        },
+        "0005eea0-867c-4595-9828-a4f884e21f22": {
+          "typeFullFqn": "system.cards.entities_table",
+          "type": "latest",
+          "sizeX": 24,
+          "sizeY": 5,
+          "config": {
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": "rgba(0, 0, 0, 0.87)",
+            "padding": "8px",
+            "settings": {
+              "entitiesTitle": "Nodes · Select a row for details",
+              "enableSearch": true,
+              "enableSelectColumnDisplay": true,
+              "enableStickyHeader": true,
+              "enableStickyAction": true,
+              "reserveSpaceForHiddenAction": "true",
+              "displayEntityName": false,
+              "displayEntityLabel": false,
+              "displayEntityType": false,
+              "displayPagination": true,
+              "defaultPageSize": 5,
+              "pageStepCount": 3,
+              "pageStepIncrement": 10,
+              "defaultSortOrder": "Node",
+              "useRowStyleFunction": false
+            },
+            "title": "Nodes · Select a row for details",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 400,
+              "padding": "5px 10px 5px 10px"
+            },
+            "showLegend": false,
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "entityAliasId": "3233ceab-51be-79f6-641d-8dcd7161160d",
+                "dataKeys": [
+                  {
+                    "name": "name",
+                    "type": "entityField",
+                    "label": "Node",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\ntry {\n var sc=ctx.stateController,p=sc.getStateParams()||{};\n if(!(p.node&&p.node.entityId)&&entity.id&&entity.id.id){\n  ctx.coldboxCandidates=ctx.coldboxCandidates||{};\n  ctx.coldboxCandidates[entity.id.id]={entityId:entity.id,entityName:entity.entityName,entityLabel:entity.entityLabel||entity.entityName,live:fresh(entity)};\n  if(!ctx.coldboxDefaultTimer){ctx.coldboxDefaultTimer=setTimeout(function(){\n   ctx.coldboxDefaultTimer=null;var p=sc.getStateParams()||{};if(p.node&&p.node.entityId)return;\n   var rows=Object.keys(ctx.coldboxCandidates).map(function(k){return ctx.coldboxCandidates[k];});\n   rows.sort(function(a,b){return Number(b.live)-Number(a.live)||a.entityName.localeCompare(b.entityName,undefined,{numeric:true});});\n   if(rows.length){p.node=rows[0];sc.updateState('default',p);}\n  },250);}\n }\n}catch(e){}\nvar m=String(value||entity.entityName||'').match(/(?:^|[-_ ])node[-_ ]?(\\d+)$/i);return m?'Node '+m[1]:esc(value||entity.entityName||'Node');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "online",
+                    "type": "timeseries",
+                    "label": "Node link",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('Unknown','#f1f5f9','#64748b');if(!recent(entity))return badge('No recent report','#f1f5f9','#64748b');return truth(value)?badge('Online','#dcfce7','#166534'):badge('Offline','#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "lastActivityTime",
+                    "label": "Last cloud activity",
+                    "type": "attribute",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||!Number.isFinite(Number(value))||Number(value)<=0)return badge('Unknown','#f1f5f9','#64748b');var delta=Date.now()-Number(value);if(delta < -60000)return badge('Check clock','#fef3c7','#92400e');return badge(age(delta)+' ago',recent(entity)?'#dcfce7':'#f1f5f9',recent(entity)?'#166534':'#64748b');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  },
+                  {
+                    "name": "product_near_temp_c",
+                    "type": "timeseries",
+                    "label": "Temperature",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "°C",
+                    "decimals": 2
+                  },
+                  {
+                    "name": "box_rh_pct",
+                    "type": "timeseries",
+                    "label": "RH",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "%",
+                    "decimals": 1
+                  },
+                  {
+                    "name": "fan_on",
+                    "type": "timeseries",
+                    "label": "Fan command",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'ON':'OFF';if(!fresh(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#dbeafe','#1d4ed8'):badge(t,'#f1f5f9','#475569');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "risk",
+                    "type": "timeseries",
+                    "label": "Risk state",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||[0,1,2].indexOf(Number(value))<0)return badge('Unavailable','#f1f5f9','#64748b');var n=Number(value),t=['Normal','Watch','High risk'][n];if(!fresh(entity))return badge(t+' · last known','#f1f5f9','#64748b');return badge(t,['#dcfce7','#fef3c7','#fee2e2'][n],['#166534','#92400e','#b91c1c'][n]);",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  }
+                ]
+              }
+            ],
+            "configMode": "basic",
+            "actions": {
+              "rowClick": [
+                {
+                  "id": "b5ad8ed9-e3ea-49ab-9995-d5f456ef9de4",
+                  "name": "Select box",
+                  "icon": "touch_app",
+                  "type": "updateDashboardState",
+                  "targetDashboardStateId": "default",
+                  "openRightLayout": false,
+                  "setEntityId": true,
+                  "stateEntityParamName": "node"
+                }
+              ]
+            },
+            "showTitleIcon": false,
+            "titleIcon": "list",
+            "iconColor": null,
+            "titleFont": null,
+            "titleColor": null,
+            "enableDataExport": true,
+            "borderRadius": "12px",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "mobileHeight": 340
+          },
+          "row": 5,
+          "col": 0,
+          "id": "0005eea0-867c-4595-9828-a4f884e21f22"
+        },
+        "8e0d1525-74c4-452a-866c-987a616fd4b7": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 6,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "dataKeys": [
+                  {
+                    "name": "product_near_temp_c",
+                    "type": "timeseries",
+                    "label": "Near-product temperature",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "°C",
+                    "decimals": 2
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "product_near_temp_c",
+                    "type": "timeseries",
+                    "label": "Near-product temperature",
+                    "color": "#0f766e",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#0f766e",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "°C",
+                    "decimals": 2,
+                    "aggregationType": "NONE"
+                  }
+                ],
+                "entityAliasId": "d90b5065-209f-4779-8084-485d78534b37"
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityLabel}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#0f766e",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Near-product temperature",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "Latest stored reading and history. Check Last update before using this value as current.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 2,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 10,
+          "col": 0,
+          "id": "8e0d1525-74c4-452a-866c-987a616fd4b7"
+        },
+        "bd1836b5-4903-48a1-9136-2a4ccd6a7329": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 6,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "dataKeys": [
+                  {
+                    "name": "box_air_temp_c",
+                    "type": "timeseries",
+                    "label": "Box air temperature",
+                    "color": "#2563eb",
+                    "settings": {},
+                    "units": "°C",
+                    "decimals": 1
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "box_air_temp_c",
+                    "type": "timeseries",
+                    "label": "Box air temperature",
+                    "color": "#2563eb",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#2563eb",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "°C",
+                    "decimals": 1,
+                    "aggregationType": "NONE"
+                  }
+                ],
+                "entityAliasId": "d90b5065-209f-4779-8084-485d78534b37"
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityLabel}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#2563eb",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Box air temperature",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "Latest stored reading and history. Check Last update before using this value as current.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 1,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 10,
+          "col": 8,
+          "id": "bd1836b5-4903-48a1-9136-2a4ccd6a7329"
+        },
+        "69d32cec-6455-477d-a407-29139cdadb87": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 6,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "dataKeys": [
+                  {
+                    "name": "box_rh_pct",
+                    "type": "timeseries",
+                    "label": "Box humidity",
+                    "color": "#0891b2",
+                    "settings": {},
+                    "units": "%",
+                    "decimals": 1
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "box_rh_pct",
+                    "type": "timeseries",
+                    "label": "Box humidity",
+                    "color": "#0891b2",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#0891b2",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "%",
+                    "decimals": 1,
+                    "aggregationType": "NONE"
+                  }
+                ],
+                "entityAliasId": "d90b5065-209f-4779-8084-485d78534b37"
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityLabel}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#0891b2",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Box humidity",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "Latest stored reading and history. Check Last update before using this value as current.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 1,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 10,
+          "col": 16,
+          "id": "69d32cec-6455-477d-a407-29139cdadb87"
+        },
+        "819defa5-3f31-483f-80ee-b68232041fd9": {
+          "typeFullFqn": "system.cards.entities_table",
+          "type": "latest",
+          "sizeX": 24,
+          "sizeY": 3,
+          "config": {
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": "rgba(0, 0, 0, 0.87)",
+            "padding": "8px",
+            "settings": {
+              "entitiesTitle": "Selected node · Status",
+              "enableSearch": false,
+              "enableSelectColumnDisplay": true,
+              "enableStickyHeader": true,
+              "enableStickyAction": true,
+              "reserveSpaceForHiddenAction": "true",
+              "displayEntityName": false,
+              "displayEntityLabel": false,
+              "displayEntityType": false,
+              "displayPagination": false,
+              "defaultPageSize": 5,
+              "pageStepCount": 3,
+              "pageStepIncrement": 10,
+              "defaultSortOrder": "Node",
+              "useRowStyleFunction": false
+            },
+            "title": "Selected node · Status",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 400,
+              "padding": "5px 10px 5px 10px"
+            },
+            "showLegend": false,
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "entityAliasId": "d90b5065-209f-4779-8084-485d78534b37",
+                "dataKeys": [
+                  {
+                    "name": "name",
+                    "type": "entityField",
+                    "label": "Node",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nvar m=String(value||entity.entityName||'').match(/(?:^|[-_ ])node[-_ ]?(\\d+)$/i);return m?'Node '+m[1]:esc(value||entity.entityName||'Node');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "online",
+                    "type": "timeseries",
+                    "label": "Node link",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('Unknown','#f1f5f9','#64748b');if(!recent(entity))return badge('No recent report','#f1f5f9','#64748b');return truth(value)?badge('Online','#dcfce7','#166534'):badge('Offline','#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "sensor_ok",
+                    "type": "timeseries",
+                    "label": "Sensor health",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'OK':'Fault';if(!fresh(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#dcfce7','#166534'):badge(t,'#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "lid_open",
+                    "type": "timeseries",
+                    "label": "Lid",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'Open':'Closed';if(!fresh(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#fef3c7','#92400e'):badge(t,'#dcfce7','#166534');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "fan_on",
+                    "type": "timeseries",
+                    "label": "Fan command",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'ON':'OFF';if(!fresh(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#dbeafe','#1d4ed8'):badge(t,'#f1f5f9','#475569');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "risk",
+                    "type": "timeseries",
+                    "label": "Risk state",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||[0,1,2].indexOf(Number(value))<0)return badge('Unavailable','#f1f5f9','#64748b');var n=Number(value),t=['Normal','Watch','High risk'][n];if(!fresh(entity))return badge(t+' · last known','#f1f5f9','#64748b');return badge(t,['#dcfce7','#fef3c7','#fee2e2'][n],['#166534','#92400e','#b91c1c'][n]);",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "lastActivityTime",
+                    "label": "Last cloud activity",
+                    "type": "attribute",
+                    "settings": {
+                      "defaultColumnVisibility": "hidden",
+                      "columnSelectionToDisplay": "disabled",
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||!Number.isFinite(Number(value))||Number(value)<=0)return badge('Unknown','#f1f5f9','#64748b');var delta=Date.now()-Number(value);if(delta < -60000)return badge('Check clock','#fef3c7','#92400e');return badge(age(delta)+' ago',recent(entity)?'#dcfce7':'#f1f5f9',recent(entity)?'#166534':'#64748b');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  }
+                ]
+              }
+            ],
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "list",
+            "iconColor": null,
+            "titleFont": null,
+            "titleColor": null,
+            "enableDataExport": true,
+            "borderRadius": "12px",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "mobileHeight": 240
+          },
+          "row": 15,
+          "col": 0,
+          "id": "819defa5-3f31-483f-80ee-b68232041fd9"
+        },
+        "a83cbbb1-39a0-4ff3-afbb-7f194b7d3e10": {
+          "typeFullFqn": "system.cards.aggregated_value_card",
+          "type": "timeseries",
+          "sizeX": 6,
+          "sizeY": 5,
+          "config": {
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "dataKeys": [
+                  {
+                    "name": "gas_raw",
+                    "type": "timeseries",
+                    "label": "Gas trend · raw ADC",
+                    "color": "#7c3aed",
+                    "settings": {},
+                    "units": "ADC",
+                    "decimals": 0
+                  }
+                ],
+                "alarmFilterConfig": {
+                  "statusList": [
+                    "ACTIVE"
+                  ]
+                },
+                "latestDataKeys": [
+                  {
+                    "name": "gas_raw",
+                    "type": "timeseries",
+                    "label": "Gas trend · raw ADC",
+                    "color": "#7c3aed",
+                    "settings": {
+                      "position": "center",
+                      "font": {
+                        "size": 52,
+                        "sizeUnit": "px",
+                        "family": "Roboto",
+                        "weight": "500",
+                        "style": "normal",
+                        "lineHeight": "1"
+                      },
+                      "color": {
+                        "type": "constant",
+                        "color": "#7c3aed",
+                        "rangeList": {
+                          "advancedMode": false,
+                          "range": []
+                        },
+                        "colorFunction": "var temperature = value;\nif (typeof temperature !== undefined) {\n  var percent = (temperature + 60)/120 * 100;\n  return tinycolor.mix('blue', 'red', percent).toHexString();\n}\nreturn 'blue';"
+                      },
+                      "showArrow": false
+                    },
+                    "units": "ADC",
+                    "decimals": 0,
+                    "aggregationType": "NONE"
+                  }
+                ],
+                "entityAliasId": "d90b5065-209f-4779-8084-485d78534b37"
+              }
+            ],
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": null,
+            "padding": "0",
+            "settings": {
+              "stack": false,
+              "fontSize": 10,
+              "fontColor": "#545454",
+              "showTooltip": true,
+              "tooltipIndividual": false,
+              "tooltipCumulative": false,
+              "hideZeros": false,
+              "grid": {
+                "verticalLines": true,
+                "horizontalLines": true,
+                "outlineWidth": 1,
+                "color": "#545454",
+                "backgroundColor": null,
+                "tickColor": "#DDDDDD"
+              },
+              "xaxis": {
+                "title": null,
+                "showLabels": true,
+                "color": "#545454"
+              },
+              "yaxis": {
+                "min": null,
+                "max": null,
+                "title": null,
+                "showLabels": true,
+                "color": "#545454",
+                "tickSize": null,
+                "tickDecimals": 0,
+                "ticksFormatter": ""
+              },
+              "shadowSize": 4,
+              "smoothLines": false,
+              "comparisonEnabled": false,
+              "xaxisSecond": {
+                "axisPosition": "top",
+                "title": null,
+                "showLabels": true
+              },
+              "showLegend": false,
+              "legendConfig": {
+                "direction": "column",
+                "position": "bottom",
+                "sortDataKeys": false,
+                "showMin": false,
+                "showMax": false,
+                "showAvg": true,
+                "showTotal": false,
+                "showLatest": false
+              },
+              "customLegendEnabled": false,
+              "showSubtitle": true,
+              "subtitle": "${entityLabel}",
+              "subtitleFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "subtitleColor": "#64748b",
+              "showDate": true,
+              "dateFormat": {
+                "format": null,
+                "lastUpdateAgo": true,
+                "custom": false
+              },
+              "dateFont": {
+                "family": "Roboto",
+                "size": 12,
+                "sizeUnit": "px",
+                "style": "normal",
+                "weight": "400",
+                "lineHeight": "16px"
+              },
+              "dateColor": "#b45309",
+              "showChart": true,
+              "chartColor": "#7c3aed",
+              "background": {
+                "type": "color",
+                "color": "#ffffff",
+                "overlay": {
+                  "enabled": false,
+                  "color": "rgba(255,255,255,0.72)",
+                  "blur": 3
+                }
+              },
+              "autoScale": false,
+              "padding": "18px"
+            },
+            "title": "Gas trend · raw ADC",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 500
+            },
+            "mobileHeight": 300,
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "water_drop",
+            "iconColor": "rgba(0, 0, 0, 0.87)",
+            "titleFont": {
+              "size": 16,
+              "sizeUnit": "px",
+              "family": "Roboto",
+              "weight": "500",
+              "style": "normal",
+              "lineHeight": "24px"
+            },
+            "iconSize": "24px",
+            "titleTooltip": "MQ-135 relative signal, not ppm or proof of spoilage. Compare each sensor with its own baseline.",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "widgetCss": "",
+            "pageSize": 1024,
+            "noDataDisplayMessage": "No samples in this time range",
+            "useDashboardTimewindow": true,
+            "decimals": 0,
+            "timewindowStyle": {
+              "showIcon": true,
+              "iconSize": "24px",
+              "icon": null,
+              "iconPosition": "left",
+              "font": {
+                "size": 12,
+                "sizeUnit": "px",
+                "family": "Roboto",
+                "weight": "400",
+                "style": "normal",
+                "lineHeight": "16px"
+              },
+              "color": "rgba(0, 0, 0, 0.38)",
+              "displayTypePrefix": false
+            },
+            "titleColor": "rgba(0, 0, 0, 0.87)",
+            "borderRadius": "12px",
+            "enableDataExport": false
+          },
+          "row": 19,
+          "col": 0,
+          "id": "a83cbbb1-39a0-4ff3-afbb-7f194b7d3e10"
+        },
+        "74a04e92-12be-475e-a381-e54102c2874e": {
+          "typeFullFqn": "system.cards.entities_table",
+          "type": "latest",
+          "sizeX": 24,
+          "sizeY": 3,
+          "config": {
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": "rgba(0, 0, 0, 0.87)",
+            "padding": "8px",
+            "settings": {
+              "entitiesTitle": "Selected node · Delivery & lid history",
+              "enableSearch": false,
+              "enableSelectColumnDisplay": true,
+              "enableStickyHeader": true,
+              "enableStickyAction": true,
+              "reserveSpaceForHiddenAction": "true",
+              "displayEntityName": false,
+              "displayEntityLabel": false,
+              "displayEntityType": false,
+              "displayPagination": false,
+              "defaultPageSize": 5,
+              "pageStepCount": 3,
+              "pageStepIncrement": 10,
+              "defaultSortOrder": "Node",
+              "useRowStyleFunction": false
+            },
+            "title": "Selected node · Delivery & lid history",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 400,
+              "padding": "5px 10px 5px 10px"
+            },
+            "showLegend": false,
+            "datasources": [
+              {
+                "type": "entity",
+                "name": "",
+                "entityAliasId": "d90b5065-209f-4779-8084-485d78534b37",
+                "dataKeys": [
+                  {
+                    "name": "name",
+                    "type": "entityField",
+                    "label": "Node",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nvar m=String(value||entity.entityName||'').match(/(?:^|[-_ ])node[-_ ]?(\\d+)$/i);return m?'Node '+m[1]:esc(value||entity.entityName||'Node');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "seq",
+                    "type": "timeseries",
+                    "label": "Sequence",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "cloud_backlog",
+                    "type": "timeseries",
+                    "label": "Cloud queue",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "cloud_dropped",
+                    "type": "timeseries",
+                    "label": "Gateway drops",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "node_dropped_total",
+                    "label": "Node buffer drops",
+                    "type": "timeseries",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return '—';return Number(value)>0?badge(String(value),'#fee2e2','#b91c1c'):badge('0','#dcfce7','#166534');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  },
+                  {
+                    "name": "lid_open_count",
+                    "type": "timeseries",
+                    "label": "Lid opens",
+                    "color": "#0f766e",
+                    "settings": {},
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "lid_open_total_ms",
+                    "type": "timeseries",
+                    "label": "Total lid-open time",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||!Number.isFinite(Number(value))||Number(value)<0)return '—';var s=Math.floor(Number(value)/1000);return Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m '+s%60+'s';",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "sample_uptime_ms",
+                    "type": "timeseries",
+                    "label": "Node uptime",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true';} function known(v){return v!==null&&v!==undefined&&v!=='';} function badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">●</span>'+t+'</span>';} if(!known(value))return '—';var s=Math.floor(Number(value)/1000);return Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m '+s%60+'s';",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "lastActivityTime",
+                    "label": "Last cloud activity",
+                    "type": "attribute",
+                    "settings": {
+                      "defaultColumnVisibility": "hidden",
+                      "columnSelectionToDisplay": "disabled",
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||!Number.isFinite(Number(value))||Number(value)<=0)return badge('Unknown','#f1f5f9','#64748b');var delta=Date.now()-Number(value);if(delta < -60000)return badge('Check clock','#fef3c7','#92400e');return badge(age(delta)+' ago',recent(entity)?'#dcfce7':'#f1f5f9',recent(entity)?'#166534':'#64748b');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  },
+                  {
+                    "name": "online",
+                    "label": "Node link",
+                    "type": "timeseries",
+                    "settings": {
+                      "defaultColumnVisibility": "hidden",
+                      "columnSelectionToDisplay": "disabled",
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('Unknown','#f1f5f9','#64748b');if(!recent(entity))return badge('No recent report','#f1f5f9','#64748b');return truth(value)?badge('Online','#dcfce7','#166534'):badge('Offline','#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  }
+                ]
+              }
+            ],
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "list",
+            "iconColor": null,
+            "titleFont": null,
+            "titleColor": null,
+            "enableDataExport": true,
+            "borderRadius": "12px",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "mobileHeight": 280
+          },
+          "row": 19,
+          "col": 8,
+          "id": "74a04e92-12be-475e-a381-e54102c2874e"
+        },
+        "e53b8b27-9db9-4f38-9cab-6bd6977b574e": {
+          "typeFullFqn": "system.cards.entities_table",
+          "type": "latest",
+          "sizeX": 24,
+          "sizeY": 3,
+          "config": {
+            "showTitle": true,
+            "backgroundColor": "#ffffff",
+            "color": "rgba(0, 0, 0, 0.87)",
+            "padding": "8px",
+            "settings": {
+              "entitiesTitle": "Gateway · Connection & sensor health",
+              "enableSearch": false,
+              "enableSelectColumnDisplay": true,
+              "enableStickyHeader": true,
+              "enableStickyAction": true,
+              "reserveSpaceForHiddenAction": "true",
+              "displayEntityName": false,
+              "displayEntityLabel": false,
+              "displayEntityType": false,
+              "displayPagination": false,
+              "defaultPageSize": 5,
+              "pageStepCount": 3,
+              "pageStepIncrement": 10,
+              "defaultSortOrder": "Cloud connection",
+              "useRowStyleFunction": false
+            },
+            "title": "Gateway · Connection & sensor health",
+            "dropShadow": false,
+            "enableFullscreen": true,
+            "titleStyle": {
+              "fontSize": "16px",
+              "fontWeight": 400,
+              "padding": "5px 10px 5px 10px"
+            },
+            "showLegend": false,
+            "datasources": [
+              {
+                "type": "device",
+                "deviceId": "2e0d8310-dd47-11f1-87ae-817b65c87c03",
+                "dataKeys": [
+                  {
+                    "name": "active",
+                    "type": "attribute",
+                    "label": "Cloud connection",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('Unknown','#f1f5f9','#64748b');return truth(value)?badge('Active','#dcfce7','#166534'):badge('Inactive','#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  },
+                  {
+                    "name": "vehicle_dht_ok",
+                    "type": "timeseries",
+                    "label": "Vehicle DHT11",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'OK':'Fault';if(!recent(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#dcfce7','#166534'):badge(t,'#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "vehicle_mpu_ok",
+                    "type": "timeseries",
+                    "label": "MPU-6050",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'OK':'Fault';if(!recent(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#dcfce7','#166534'):badge(t,'#fee2e2','#b91c1c');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "vehicle_shock",
+                    "type": "timeseries",
+                    "label": "Shock event",
+                    "color": "#0f766e",
+                    "settings": {
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value))return badge('No data','#f1f5f9','#64748b');var t=truth(value)?'Detected':'None';if(!recent(entity))return badge(t+' · last known','#f1f5f9','#64748b');return truth(value)?badge(t,'#fee2e2','#b91c1c'):badge(t,'#f1f5f9','#475569');",
+                      "useCellContentFunctionOnExport": false
+                    },
+                    "units": "",
+                    "decimals": 0
+                  },
+                  {
+                    "name": "lastActivityTime",
+                    "label": "Last cloud activity",
+                    "type": "attribute",
+                    "settings": {
+                      "defaultColumnVisibility": "hidden",
+                      "columnSelectionToDisplay": "disabled",
+                      "useCellContentFunction": true,
+                      "cellContentFunction": "function truth(v){return v===true||v===1||v==='true'||v==='1';}\nfunction known(v){return v!==null&&v!==undefined&&v!=='';}\nfunction esc(v){return String(v).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\nfunction badge(t,b,f){return '<span style=\"display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:'+b+';color:'+f+';font-weight:600;white-space:nowrap\"><span aria-hidden=\"true\">&#9679;</span>'+esc(t)+'</span>';}\nfunction recent(e){var t=Number(e['Last cloud activity']);return Number.isFinite(t)&&t>0&&Date.now()-t>=-60000&&Date.now()-t<=120000;}\nfunction fresh(e){return recent(e)&&truth(e['Node link']);}\nfunction age(ms){var s=Math.max(0,Math.floor(ms/1000));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';if(s<86400)return Math.floor(s/3600)+' h';return Math.floor(s/86400)+' d';}\nif(!known(value)||!Number.isFinite(Number(value))||Number(value)<=0)return badge('Unknown','#f1f5f9','#64748b');var delta=Date.now()-Number(value);if(delta < -60000)return badge('Check clock','#fef3c7','#92400e');return badge(age(delta)+' ago',recent(entity)?'#dcfce7':'#f1f5f9',recent(entity)?'#166534':'#64748b');",
+                      "useCellContentFunctionOnExport": false
+                    }
+                  }
+                ]
+              }
+            ],
+            "configMode": "basic",
+            "actions": {},
+            "showTitleIcon": false,
+            "titleIcon": "list",
+            "iconColor": null,
+            "titleFont": null,
+            "titleColor": null,
+            "enableDataExport": true,
+            "borderRadius": "12px",
+            "widgetStyle": {
+              "border": "1px solid #e2e8f0"
+            },
+            "mobileHeight": 240
+          },
+          "row": 24,
+          "col": 0,
+          "id": "e53b8b27-9db9-4f38-9cab-6bd6977b574e"
+        }
+      },
+      "states": {
+        "default": {
+          "name": "Cold-Box Monitor",
+          "root": true,
+          "layouts": {
+            "main": {
+              "widgets": {
+                "9cc2d361-b32a-4d49-ba29-6a1963228aaa": {
+                  "row": 3,
+                  "col": 0,
+                  "sizeX": 8,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 1
+                },
+                "adb5667b-35b7-411e-a605-76a767ea57c5": {
+                  "row": 3,
+                  "col": 8,
+                  "sizeX": 8,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 2
+                },
+                "cbca9c98-1008-49ad-b91b-136ac822b55d": {
+                  "row": 3,
+                  "col": 16,
+                  "sizeX": 8,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 3
+                },
+                "0005eea0-867c-4595-9828-a4f884e21f22": {
+                  "row": 8,
+                  "col": 0,
+                  "sizeX": 24,
+                  "sizeY": 5,
+                  "mobileHeight": 340,
+                  "mobileOrder": 4
+                },
+                "8e0d1525-74c4-452a-866c-987a616fd4b7": {
+                  "row": 16,
+                  "col": 0,
+                  "sizeX": 6,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 6
+                },
+                "bd1836b5-4903-48a1-9136-2a4ccd6a7329": {
+                  "row": 16,
+                  "col": 6,
+                  "sizeX": 6,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 7
+                },
+                "69d32cec-6455-477d-a407-29139cdadb87": {
+                  "row": 16,
+                  "col": 12,
+                  "sizeX": 6,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 8
+                },
+                "819defa5-3f31-483f-80ee-b68232041fd9": {
+                  "row": 13,
+                  "col": 0,
+                  "sizeX": 24,
+                  "sizeY": 3,
+                  "mobileHeight": 240,
+                  "mobileOrder": 5
+                },
+                "a83cbbb1-39a0-4ff3-afbb-7f194b7d3e10": {
+                  "row": 16,
+                  "col": 18,
+                  "sizeX": 6,
+                  "sizeY": 5,
+                  "mobileHeight": 300,
+                  "mobileOrder": 9
+                },
+                "74a04e92-12be-475e-a381-e54102c2874e": {
+                  "row": 21,
+                  "col": 0,
+                  "sizeX": 24,
+                  "sizeY": 3,
+                  "mobileHeight": 280,
+                  "mobileOrder": 10
+                },
+                "e53b8b27-9db9-4f38-9cab-6bd6977b574e": {
+                  "row": 0,
+                  "col": 0,
+                  "sizeX": 24,
+                  "sizeY": 3,
+                  "mobileHeight": 240,
+                  "mobileOrder": 0
+                }
+              },
+              "gridSettings": {
+                "layoutType": "default",
+                "backgroundColor": "#f1f5f9",
+                "columns": 24,
+                "margin": 10,
+                "outerMargin": true,
+                "backgroundSizeMode": "100%",
+                "minColumns": 24,
+                "viewFormat": "grid",
+                "autoFillHeight": false,
+                "rowHeight": 70,
+                "mobileAutoFillHeight": false,
+                "mobileRowHeight": 70
+              }
+            }
+          }
+        }
+      },
+      "entityAliases": {
+        "3233ceab-51be-79f6-641d-8dcd7161160d": {
+          "id": "3233ceab-51be-79f6-641d-8dcd7161160d",
+          "alias": "ColdBox Nodes",
+          "filter": {
+            "type": "entityName",
+            "resolveMultiple": true,
+            "entityType": "DEVICE",
+            "entityNameFilter": "coldbox-coldbox-test-node-"
+          }
+        },
+        "d90b5065-209f-4779-8084-485d78534b37": {
+          "id": "d90b5065-209f-4779-8084-485d78534b37",
+          "alias": "Selected ColdBox",
+          "filter": {
+            "type": "stateEntity",
+            "resolveMultiple": false,
+            "stateEntityParamName": "node",
+            "defaultStateEntity": null
+          }
+        }
+      },
+      "filters": {},
+      "timewindow": {
+        "selectedTab": 0,
+        "realtime": {
+          "realtimeType": 0,
+          "timewindowMs": 900000
+        },
+        "aggregation": {
+          "type": "NONE",
+          "limit": 2000
+        }
+      },
+      "settings": {
+        "stateControllerId": "entity",
+        "showTitle": true,
+        "showDashboardsSelect": false,
+        "showEntitiesSelect": false,
+        "showDashboardTimewindow": true,
+        "showDashboardExport": true,
+        "toolbarAlwaysOpen": true,
+        "titleColor": "rgba(0,0,0,0.870588)",
+        "showDashboardLogo": true,
+        "dashboardLogoUrl": "tb-image;/api/images/tenant/download20260105233211 (1).png",
+        "hideToolbar": false,
+        "showFilters": true,
+        "showUpdateDashboardImage": true,
+        "showConfigureWithAi": false
+      }
+    },
+    "resources": [
+      {
+        "link": "/api/images/tenant/download20260105233211 (1).png",
+        "title": "download20260105233211 (1).png",
+        "type": "IMAGE",
+        "subType": "IMAGE",
+        "fileName": "download20260105233211 (1).png",
+        "publicResourceKey": "rZfQr7jcRA4MoKj4HuTtEtffBDZalv1B",
+        "mediaType": "image/png",
+        "data": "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",
+        "public": true
+      }
+    ]
+  }
+  
