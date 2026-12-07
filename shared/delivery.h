@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// [E4 Reliable communication] Bounded RAM delivery queue: when full it rejects new data (backpressure) and never evicts an acknowledged sample.
 // External synchronization is required when accessed by multiple RTOS tasks.
 // Full means reject new data, never evict a previously acknowledged sample.
 template <typename T, size_t Capacity> struct DeliveryQueue {
@@ -27,6 +28,7 @@ template <typename T, size_t Capacity> struct DeliveryQueue {
   }
 };
 
+// [E4 Reliable communication] Remove the head sample only after the matching broker PUBACK.
 template <typename Queue>
 bool confirmDelivery(Queue &queue, uint32_t boot, uint32_t seq, bool brokerAck) {
   if (!brokerAck || queue.empty()) return false;
@@ -35,6 +37,7 @@ bool confirmDelivery(Queue &queue, uint32_t boot, uint32_t seq, bool brokerAck) 
   return queue.pop();
 }
 
+// [E4 Reliable communication] Duplicate, stale-sequence and old-boot detection from bootId + seq.
 enum class SequenceDecision { Fresh, Duplicate, StaleSequence, RetiredBoot };
 struct SequenceTracker {
   bool initialized = false;
@@ -64,6 +67,7 @@ struct SequenceTracker {
   }
 };
 
+// [E4 Reliable communication] Timestamp reconstruction so a replayed sample keeps its original sampling time.
 // Receipt time minus time spent waiting on Node, including retries and wraparound.
 inline int64_t sampleMonotonicMs(int64_t receivedMs, uint32_t sampledMs, uint32_t sentMs) {
   return receivedMs - (uint32_t)(sentMs - sampledMs);

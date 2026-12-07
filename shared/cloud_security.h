@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
+// [E5 Security] Cloud configuration checks: placeholders, host syntax, token format and PEM sanity (private keys are rejected).
 enum class CloudConfigError { None, Project, Wifi, Host, Port, Token, Certificate };
 
 inline bool safeProjectId(const char *value) {
@@ -60,6 +61,7 @@ inline const char *cloudConfigReason(CloudConfigError error) {
   }
 }
 
+// [E5 Security] TLS is allowed only after SNTP confirmation and a plausible Unix time.
 inline bool cloudTimeReady(bool sntpConfirmed, int64_t epochMs) {
   return sntpConfirmed && epochMs >= 1700000000000LL;
 }

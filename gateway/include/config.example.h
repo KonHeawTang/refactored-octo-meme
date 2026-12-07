@@ -1,4 +1,5 @@
 #pragma once
+// [E5 Security] Template with placeholders only; the cloud stays disabled until real values are set in the git-ignored config.h.
 // Copy to config.h. Do not commit credentials or private keys.
 #define PROJECT_ID "coldbox-test"
 #define PROJECT_TAG 0xC01DBA5Eu

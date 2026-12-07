@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <MQTT.h>
+// [E5 Security] SNTP time sync, mbedTLS X.509 parsing and an event group support the certificate-verified TLS connection.
 #include <sys/time.h>
 #include <esp_sntp.h>
 #include <mbedtls/x509_crt.h>
@@ -16,6 +17,7 @@
 #include <math.h>
 #include <time.h>
 #include "../include/settings.h"
+// [E7 On-device AI] Pre-trained Random Forest models (scikit-learn exported to C headers) and feature code that run on the Gateway ESP32-S3.
 #include "../include/coldbox_rf_model.h"
 #include "../include/gateway_shock_model.h"
 #include "../include/ai_features.h"
@@ -38,6 +40,7 @@ constexpr char TB_CONNECT_TOPIC[] = "v1/gateway/connect";
 constexpr char TB_TELEMETRY_TOPIC[] = "v1/gateway/telemetry";
 constexpr char TB_SELF_TOPIC[] = "v1/devices/me/telemetry";
 
+// [E4 Reliable communication] Gateway-side types: received frame and the per-sample pending record kept until the cloud confirms delivery.
 struct RxFrame { uint8_t mac[6]; Telemetry p; int64_t receivedMs; };
 constexpr uint8_t RISK_UNKNOWN = 255;
 struct PendingSample {
@@ -48,11 +51,13 @@ struct PendingSample {
   uint32_t receivedAtMs = 0;
 };
 struct AiWork { uint8_t slot; Telemetry reading; };
+// [E7 On-device AI] Per-node feature history used to build the box-model input.
 struct AiHistory {
   uint32_t bootId = 0;
   ColdBoxAI::NodeFeatureWindow window;
   uint32_t lastInferUs = 0;
 };
+// [E4 Reliable communication] Per-node state: delivery queue (64 samples), sequence tracker for dedup, BUSY and duplicate counters.
 struct NodeState {
   uint16_t id = 0;
   uint8_t mac[6] = {};
@@ -93,6 +98,7 @@ struct PendingVehicle {
   int64_t sampleMonoMs = 0, unixMs = 0;
   uint32_t seq = 0;
 };
+// [E4 Reliable communication] Vehicle snapshot backlog kept in RAM during cloud outages; the epoch anchor keeps original timestamps for replay.
 DeliveryQueue<PendingVehicle, CLOUD_QUEUE_CAPACITY> vehiclePending;
 uint32_t vehicleSeq = 0, vehicleDropped = 0;
 EpochAnchor epochAnchor; // CloudTask-owned; sample Unix timestamps freeze at first send.
@@ -101,17 +107,20 @@ uint32_t rxDropped = 0;
 
 NodeState nodes[MAX_NODES];
 VehicleState vehicle;
+// [E1 RTOS] Queues, task handles and the state mutex shared by the Gateway tasks.
 QueueHandle_t rxQueue = nullptr, aiQueue = nullptr, shockQueue = nullptr;
 TaskHandle_t radioHandle = nullptr, vehicleHandle = nullptr;
 TaskHandle_t aiHandle = nullptr, cloudHandle = nullptr, mpuHandle = nullptr;
 uint32_t shockAiDropped = 0;
 SemaphoreHandle_t stateMutex = nullptr;
+// [E5 Security] TLS client used by the MQTT client (CA certificate verified in setup()).
 WiFiClientSecure secureClient;
 MQTTClient tb(1024);
 DHTesp vehicleDht;
 uint32_t lastDht = 0, lastVehicleLog = 0;
 bool cloudConfigured = false;
 
+// [E5 Security] Event bit set by the SNTP callback; TLS is blocked until time is confirmed.
 EventGroupHandle_t cloudEvents = nullptr;
 constexpr EventBits_t TIME_SYNCED = BIT0;
 
@@ -120,6 +129,7 @@ void onTimeSynchronized(struct timeval *value) {
     xEventGroupSetBits(cloudEvents, TIME_SYNCED);
 }
 
+// [E5 Security] Parse the configured CA PEM as a real X.509 certificate before enabling the cloud connection.
 bool validCaCertificate(const char *pem) {
   mbedtls_x509_crt parsed;
   mbedtls_x509_crt_init(&parsed);
@@ -130,6 +140,7 @@ bool validCaCertificate(const char *pem) {
   return valid; // Trust, validity dates and hostname are checked during TLS handshake.
 }
 
+// [E7 On-device AI] Build the 8 box features from node telemetry and run the Random Forest (coldbox_rf_predict) on the ESP32; returns risk class 0-2.
 uint8_t updateAndPredictRisk(AiHistory &n, const Telemetry &p) {
   n.lastInferUs = 0;
   if (!(p.flags & PRODUCT_OK) || !(p.flags & AIR_OK)) return RISK_UNKNOWN;
@@ -151,6 +162,7 @@ const char *motionName(uint8_t motion) {
   return motion == 0 ? "Still" : motion == 1 ? "Motion" : motion == 2 ? "Shock" : "Unavailable";
 }
 
+// [E4 Reliable communication] ESP-NOW receive callback: copy the frame into rxQueue and count overflow in rxDropped.
 void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
   if (!rxQueue || len != sizeof(Telemetry)) return;
   RxFrame f;
@@ -162,6 +174,7 @@ void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
   }
 }
 
+// [E4 Reliable communication] Reject packets with a wrong magic/version/project tag, bad CRC or out-of-range values.
 bool validSample(const Telemetry &p) {
   if (p.magic != DATA_MAGIC || p.version != VERSION ||
       p.projectTag != PROJECT_TAG || !p.nodeId || !p.seq || !valid(p) ||
@@ -184,6 +197,7 @@ NodeState *findFreeNode() {
   return nullptr;
 }
 
+// [E4 Reliable communication] Reply to the Node with a CRC-protected ACK (ACK_ACCEPTED or ACK_BUSY).
 void sendAck(const uint8_t *mac, const Telemetry &p, uint8_t status) {
   if (!esp_now_is_peer_exist(mac)) {
     esp_now_peer_info_t peer = {};
@@ -207,6 +221,8 @@ void sendAck(const uint8_t *mac, const Telemetry &p, uint8_t status) {
   esp_now_send(mac, reinterpret_cast<const uint8_t *>(&ack), sizeof(ack));
 }
 
+// [E4 Reliable communication] Validate, deduplicate (boot/seq), answer BUSY when the node queue is full, store the sample, send the ACK,
+// then queue the sample for AITask ([E7 On-device AI]).
 void processRadio() {
   RxFrame f;
   while (xQueueReceive(rxQueue, &f, 0) == pdTRUE) {
@@ -321,6 +337,7 @@ void readVehicle(uint32_t now) {
   }
 }
 
+// [E7 On-device AI] MPU-6050 setup (+/-8 g, +/-500 dps, DLPF) matching the shock-model training data.
 bool initGatewayMpu() {
   Wire.beginTransmission(0x68); Wire.write(0x75);
   if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)0x68, (uint8_t)1) != 1) return false;
@@ -340,6 +357,8 @@ bool initGatewayMpu() {
   return (gyro & 0x18) == 0x08 && (accel & 0x18) == 0x10;
 }
 
+// [E1 RTOS] MpuSampleTask (core 1, priority 2): 50 Hz MPU-6050 acquisition.
+// [E7 On-device AI] Builds 25-sample feature windows and sends them to shockQueue.
 void mpuTask(void *) {
   // This task exclusively owns Wire and the raw-sample ring buffer.
   static ColdBoxAI::ShockFeatureWindow window;
@@ -399,6 +418,7 @@ void mpuTask(void *) {
   }
 }
 
+// [E7 On-device AI] Run the shock/motion Random Forest (gateway_shock_predict) on the ESP32 and count Shock events.
 void processShockAI() {
   static ColdBoxAI::ShockEventLatch events;
   ColdBoxAI::ShockFeatures work;
@@ -433,6 +453,8 @@ void numberOrNull(char *out, size_t size, bool ok, float value, int decimals) {
   else snprintf(out, size, "null");
 }
 
+// [E4 Reliable communication] MQTT QoS 1 publish that waits for the broker PUBACK; on failure the sample is kept and sent again later.
+// [E5 Security] The publish goes through the certificate-verified TLS client.
 bool publishConfirmed(const char *topic, const char *payload) {
   // Arduino-MQTT/lwmqtt waits for the matching PUBACK at QoS 1.
   // This can block CloudTask, never NodeDataTask or a shared-state mutex.
@@ -452,6 +474,7 @@ bool ensureAnnounced(uint16_t id, bool announced) {
   return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_CONNECT_TOPIC, payload);
 }
 
+// [E4 Reliable communication] Node telemetry payload with the original sample timestamp; also carries the on-device AI risk ([E7 On-device AI]).
 bool publishNode(const PublishWork &n) {
   if (!ensureAnnounced(n.id, n.announced)) return false;
   char near[24], air[24], rh[24], risk[12], payload[896];
@@ -506,6 +529,7 @@ bool publishNodeStatus(size_t slot) {
   return true;
 }
 
+// [E7 On-device AI] Vehicle payload with the shock-model motion class, shock count and peak g.
 bool publishVehicle(const PendingVehicle &sample) {
   char temp[24], rh[24], motion[12], peak[24], payload[768];
   const auto &copy = sample.reading;
@@ -545,6 +569,7 @@ bool publishGatewayStatus() {
   return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_SELF_TOPIC, payload);
 }
 
+// [E1 RTOS] CloudTask (core 0, priority 1, 8 KB stack): Wi-Fi/SNTP/MQTT reconnect and publishing; never holds the state mutex while waiting for the network.
 void cloudTask(void *) {
   uint32_t lastAttempt = 0, lastPublish = 0, lastTimeWarning = 0;
   bool clockStarted = false;
@@ -553,6 +578,7 @@ void cloudTask(void *) {
     if (WiFi.status() != WL_CONNECTED) {
       if (now - lastAttempt >= MQTT_RETRY_MS) { lastAttempt = now; WiFi.reconnect(); }
     } else {
+      // [E5 Security] Start SNTP; TLS is allowed only after SNTP is confirmed so certificate dates can be validated.
       if (!clockStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); clockStarted = true; }
       timeval wall = {};
       gettimeofday(&wall, nullptr);
@@ -567,6 +593,7 @@ void cloudTask(void *) {
       } else if (epochAnchor.initialize(unixNowMs, esp_timer_get_time() / 1000)) {
         Serial.println("[E5] SNTP confirmed; certificate time checks enabled");
       }
+      // [E5 Security] Connect MQTT over the verified TLS client with the access token; failures log error codes only (credentials redacted).
       if (cloudConfigured && timeReady && !tb.connected() && now - lastAttempt >= MQTT_RETRY_MS) {
         lastAttempt = now;
         char clientId[40];
@@ -585,6 +612,7 @@ void cloudTask(void *) {
               stage, tlsError, (int)tb.lastError(), code);
         }
       }
+      // [E4 Reliable communication] Replay loop: publish the head of each node queue and the vehicle queue, and pop only after the broker PUBACK (confirmDelivery).
       if (tb.connected()) {
         tb.loop();
         if (now - lastPublish >= CLOUD_PERIOD_MS) {
@@ -639,6 +667,8 @@ void cloudTask(void *) {
   }
 }
 
+// [E1 RTOS] NodeDataTask (core 0, priority 3): receives ESP-NOW frames and sends ACKs without waiting for cloud or AI.
+// [E4 Reliable communication] Drains rxQueue through processRadio().
 void radioTask(void *) {
   for (;;) {
     // Queue wait is interruptible by packet arrival; processRadio owns RX draining.
@@ -649,6 +679,8 @@ void radioTask(void *) {
   }
 }
 
+// [E1 RTOS] VehicleSensorTask (core 1, priority 1): DHT11 every 2.2 s and a 1 s vehicle snapshot.
+// [E4 Reliable communication] Snapshots are buffered in vehiclePending until the cloud accepts them.
 void vehicleTask(void *) {
   TickType_t wake = xTaskGetTickCount();
   uint32_t lastSample = millis();
@@ -674,6 +706,7 @@ void vehicleTask(void *) {
   }
 }
 
+// [E4 Reliable communication] Periodic delivery-health log: backlog, BUSY count, drops and minimum free heap.
 void logDeliveryHealth() {
   size_t nodeBacklog = 0, vehicleBacklog = 0;
   uint32_t busy = 0, vehicleLosses = 0, rxLosses = 0;
@@ -687,6 +720,8 @@ void logDeliveryHealth() {
       (unsigned long)vehicleLosses, (unsigned long)rxLosses, (unsigned)ESP.getMinFreeHeap());
 }
 
+// [E1 RTOS] AITask (core 1, priority 1, 8 KB stack): runs inference outside the state mutex.
+// [E7 On-device AI] Hosts both Random Forest models (box risk and vehicle shock/motion).
 void aiTask(void *) {
   // Only this task owns model history; inference never holds stateMutex.
   static AiHistory history[MAX_NODES];
@@ -746,6 +781,7 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   Serial.printf("Protocol v%u: data=%uB ack=%uB\n", VERSION, (unsigned)sizeof(Telemetry), (unsigned)sizeof(Ack));
+  // [E1 RTOS] Create the mutex and the queues shared by the Gateway tasks (RX 32, AI 32, shock 8).
   stateMutex = xSemaphoreCreateMutex();
   rxQueue = xQueueCreate(32, sizeof(RxFrame));
   aiQueue = xQueueCreate(32, sizeof(AiWork));
@@ -753,6 +789,7 @@ void setup() {
   if (!stateMutex || !rxQueue || !aiQueue || !shockQueue) { Serial.println("Queue/mutex allocation failed"); return; }
   cloudEvents = xEventGroupCreate();
   if (!cloudEvents) abort();
+  // [E5 Security] Validate the cloud settings (host, token, CA PEM) and parse the CA certificate; on failure only the cloud is disabled.
   const CloudConfigError configError = validateCloudConfig(PROJECT_ID, WIFI_SSID, WIFI_PASSWORD,
       TB_MQTT_HOST, TB_MQTT_PORT, TB_ACCESS_TOKEN, TB_CA_PEM);
   cloudConfigured = configError == CloudConfigError::None;
@@ -790,6 +827,7 @@ void setup() {
 #endif
   Serial.printf("Vehicle sensors: %s; DHT model=%d\n",
       SIMULATED_VEHICLE_SENSORS ? "SIMULATED" : "REAL", (int)VEHICLE_DHT_MODEL);
+  // [E5 Security] Enable TLS with CA certificate and hostname verification, then start the MQTT client.
   if (cloudConfigured) {
     // Hostname is passed to WiFiClientSecure by MQTTClient; SDK verifies SAN/CN.
     // Never replace this with setInsecure() or a plaintext WiFiClient fallback.
@@ -798,6 +836,7 @@ void setup() {
     tb.begin(TB_MQTT_HOST, TB_MQTT_PORT, secureClient);
     tb.setOptions(30, true, 5000);
   } else Serial.println("[E5] Cloud disabled; ESP-NOW/local tasks remain active");
+  // [E1 RTOS] Start the five Gateway tasks with explicit core, priority and stack size.
   startTaskChecked(radioTask, "NodeDataTask", 4096, 3, &radioHandle, 0);
   startTaskChecked(mpuTask, "MpuSampleTask", 4096, 2, &mpuHandle, 1);
   startTaskChecked(vehicleTask, "VehicleSensorTask", 4096, 1, &vehicleHandle, 1);

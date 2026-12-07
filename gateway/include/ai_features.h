@@ -8,6 +8,7 @@ constexpr uint8_t UNKNOWN = 255;
 constexpr size_t NODE_FEATURE_COUNT = 8;
 constexpr size_t SHOCK_FEATURE_COUNT = 7;
 
+// [E7 On-device AI] Feature extraction for the box model (8 features), computed on the ESP32 from 1 Hz node snapshots.
 // Same feature order/formulas as the friend's node_model.py. Inputs are 1 Hz
 // snapshots; unlike the collector, firmware cannot average 20 Hz gas samples.
 class NodeFeatureWindow {
@@ -54,12 +55,14 @@ class NodeFeatureWindow {
   bool seen_ = false;
 };
 
+// [E7 On-device AI] Feature vector (7 values) for the shock/motion model.
 struct ShockFeatures {
   float values[SHOCK_FEATURE_COUNT] = {};
   int64_t sampleUs = 0;
   uint32_t generation = 0;
 };
 
+// [E7 On-device AI] 25-sample sliding window (slide 10) over the 50 Hz MPU-6050 data.
 class ShockFeatureWindow {
  public:
   void reset() {
@@ -101,6 +104,7 @@ class ShockFeatureWindow {
   uint32_t generation_ = 0;
 };
 
+// [E7 On-device AI] Counts a Shock event when the model output rises into class 2.
 // These rules validate/count model outputs; they do not classify acceleration.
 class ShockEventLatch {
  public:

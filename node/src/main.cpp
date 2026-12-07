@@ -42,8 +42,11 @@ const uint8_t gatewayMac[6] = GATEWAY_MAC;
 OneWire oneWire(DS_PIN);
 DallasTemperature productSensor(&oneWire);
 DHTesp boxDht;
+// [E2 Interrupt] Event queue: the LDR ISR pushes lid events, LidControlTask drains and debounces them.
 QueueHandle_t lidEvents = nullptr;
+// [E4 Reliable communication] ACK queue: the ESP-NOW receive callback hands ACKs to CommunicationTask.
 QueueHandle_t ackEvents = nullptr;
+// [E4 Reliable communication] Node ring buffer (16 samples) that keeps unacknowledged telemetry for retry.
 Telemetry samples[QUEUE_CAPACITY] = {};
 size_t head = 0, count = 0;
 uint32_t bootId = 0, nextSeq = 0, dropped = 0;
@@ -84,6 +87,7 @@ struct Report {
   uint32_t producerDrops = 0;
   uint32_t irqBursts = 0, irqDrops = 0;
 };
+// [E1 RTOS] Inter-task queues and task handles: SensorTask -> LidControlTask -> CommunicationTask, plus LogTask.
 QueueHandle_t sensorQueue = nullptr, outgoingQueue = nullptr;
 QueueHandle_t linkQueue = nullptr, reportQueue = nullptr;
 TaskHandle_t sensorHandle = nullptr, controlHandle = nullptr;
@@ -123,6 +127,7 @@ bool macUnset(const uint8_t *mac) {
   return true;
 }
 
+// [E2 Interrupt] LDR lid-sensor ISR (GPIO CHANGE): masks the pin and defers all work to LidControlTask through a queue.
 void IRAM_ATTR lidIsr() {
   // Same ISR-safe masking approach used by the working USB collector.
   // Only LidControlTask rearms after deferred debounce; no Serial/ADC/network here.
@@ -137,6 +142,7 @@ void IRAM_ATTR lidIsr() {
   if (wake) portYIELD_FROM_ISR();
 }
 
+// [E4 Reliable communication] ESP-NOW receive callback: accepts only ACKs from the Gateway MAC and queues them.
 void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
   if (!ackEvents || memcmp(mac, gatewayMac, 6) || len != sizeof(Ack)) return;
   Ack ack;
@@ -151,6 +157,7 @@ void setFan(bool on) {
     digitalWrite(FAN_PIN, on ? FAN_ACTIVE_LEVEL : !FAN_ACTIVE_LEVEL);
 }
 
+// [E2 Interrupt] Deferred debounce in LidControlTask: drain ISR events, confirm a stable level (LID_DEBOUNCE_MS), count openings, turn the fan OFF and re-arm the IRQ.
 void processLid() {
   LidEvent event;
   while (xQueueReceive(lidEvents, &event, 0) == pdTRUE)
@@ -187,6 +194,7 @@ int16_t centi(float value) {
   return isfinite(value) ? (int16_t)lroundf(value * 100.0f) : MISSING_CENTI;
 }
 
+// [E4 Reliable communication] Ring-buffer insert; when full, the oldest unacknowledged sample is dropped and counted.
 void enqueue(const Telemetry &sample) {
   if (count == QUEUE_CAPACITY) {
     head = (head + 1) % QUEUE_CAPACITY;
@@ -200,6 +208,7 @@ void enqueue(const Telemetry &sample) {
   ++count;
 }
 
+// [E1 RTOS] SensorTask (core 1, priority 1): reads DS18B20/DHT/MQ-135/LDR about once per second and publishes the latest reading through a length-1 queue.
 void sensorTask(void *) {
   SensorReading r;
   uint32_t dhtAt = 0;
@@ -236,6 +245,8 @@ void sensorTask(void *) {
   }
 }
 
+// [E1 RTOS] LidControlTask (core 1, priority 3): fan control every 10 ms and a 1 s telemetry sample.
+// [E2 Interrupt] processLid() below consumes the ISR events and confirms the lid state.
 void lidControlTask(void *) {
   SensorReading latest;
   bool haveReading = false;
@@ -281,6 +292,7 @@ void lidControlTask(void *) {
   }
 }
 
+// [E1 RTOS] LogTask (core 0, priority 1): serial reports and a 30 s stack high-water-mark log.
 void logTask(void *) {
   Report r;
   uint32_t lastStats = millis();
@@ -296,6 +308,7 @@ void logTask(void *) {
   }
 }
 
+// [E4 Reliable communication] Remove the acknowledged head sample from the ring buffer and reset the retry state.
 void popHead() {
   if (!count) return;
   head = (head + 1) % QUEUE_CAPACITY;
@@ -305,6 +318,7 @@ void popHead() {
   nextRetry = 0;
 }
 
+// [E4 Reliable communication] Link-loss detection and ESP-NOW channel scan; the same unacknowledged sample is resent on the new channel.
 void scanForGateway(uint32_t now) {
   if (linkSeen && now - lastAckMs < LINK_LOST_MS) return;
   if (linkSeen) {
@@ -328,6 +342,7 @@ void scanForGateway(uint32_t now) {
   if (LOG_RADIO_VERBOSE) Serial.printf("Searching gateway on channel=%u\n", activeChannel);
 }
 
+// [E4 Reliable communication] Stop-and-wait delivery: match ACK (node/boot/seq/CRC), handle BUSY, retransmit up to 4 attempts with a 500 ms ACK timeout, then pause 5 s.
 void communication(uint32_t now) {
   Ack ack;
   while (xQueueReceive(ackEvents, &ack, 0) == pdTRUE) {
@@ -378,6 +393,8 @@ void communication(uint32_t now) {
                   activeChannel, sendAttempts, (int)result);
 }
 
+// [E1 RTOS] CommunicationTask (core 0, priority 2): moves samples from the outgoing queue into the ring buffer and runs communication().
+// [E4 Reliable communication] Sends with ACK/retry and publishes link status.
 void communicationTask(void *) {
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
@@ -403,6 +420,7 @@ void setup() {
   analogSetPinAttenuation(LDR_ADC_PIN, ADC_11db);
   digitalWrite(FAN_PIN, !FAN_ACTIVE_LEVEL);
   pinMode(FAN_PIN, OUTPUT);
+  // [E1 RTOS] Create the inter-task queues; allocation failure aborts.
   lidEvents = xQueueCreate(8, sizeof(LidEvent));
   ackEvents = xQueueCreate(8, sizeof(Ack));
   sensorQueue = xQueueCreate(1, sizeof(SensorReading));
@@ -442,6 +460,7 @@ void setup() {
       FAN_T_ON_C, (unsigned long)FAN_HOLD_MS, FAN_T_OFF_C, (unsigned long)SENSOR_STALE_MS);
   lidState.initialize(millis(), (uint8_t)digitalRead(LID_PIN), LID_OPEN_LEVEL);
   lidOpen = lidState.open;
+  // [E2 Interrupt] Install the LDR interrupt (GPIO CHANGE), then re-read the pin so a change during attach is not missed.
   attachInterrupt(digitalPinToInterrupt(LID_PIN), lidIsr, CHANGE);
   // Cover a state change between the initial read and interrupt installation.
   const uint8_t afterAttach = digitalRead(LID_PIN);
@@ -451,6 +470,7 @@ void setup() {
   }
   Serial.printf("LDR: GPIO%d CHANGE IRQ, stable=%lums, boot-open is not counted\n",
       LID_PIN, (unsigned long)LID_DEBOUNCE_MS);
+  // [E1 RTOS] Start the four Node tasks with explicit core, priority and stack size.
   startTaskChecked(sensorTask, "SensorTask", 4096, 1, &sensorHandle, 1);
   startTaskChecked(lidControlTask, "LidControlTask", 4096, 3, &controlHandle, 1);
   startTaskChecked(communicationTask, "CommunicationTask", 4096, 2, &communicationHandle, 0);
