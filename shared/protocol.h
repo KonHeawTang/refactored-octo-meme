@@ -14,6 +14,7 @@ constexpr uint8_t AIR_OK = 1 << 1;
 constexpr uint8_t LID_OPEN = 1 << 2;
 constexpr uint8_t FAN_ON = 1 << 3;
 
+// [E4 Reliable communication] Protocol v2 wire format: magic/version/project tag, bootId + seq for dedup, CRC16 at the end (48-byte Telemetry, 20-byte ACK).
 struct __attribute__((packed)) Telemetry {
   uint16_t magic;
   uint8_t version;
@@ -34,6 +35,7 @@ struct __attribute__((packed)) Telemetry {
   uint16_t crc;
 };
 
+// [E4 Reliable communication] ACK frame: ACCEPTED means stored or duplicate, BUSY means keep the sample and retry.
 struct __attribute__((packed)) Ack {
   uint16_t magic;
   uint8_t version;
@@ -48,6 +50,7 @@ struct __attribute__((packed)) Ack {
 static_assert(sizeof(Telemetry) == 48 && sizeof(Ack) == 20, "Protocol v2 layout changed");
 static_assert(sizeof(Telemetry) <= 250, "ESP-NOW payload too large");
 
+// [E4 Reliable communication] CRC-16 (poly 0x1021) for packet integrity; seal() writes it and valid() checks it.
 inline uint16_t crc16(const uint8_t *data, size_t size) {
   uint16_t crc = 0xffff;
   for (size_t i = 0; i < size; ++i) {

@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 
+// [E2 Interrupt] Deferred lid debounce and counting state machine, driven by IRQ events (no pin polling while idle).
 // Called by LidControlTask only. An IRQ starts a debounce window;
 // advance() never discovers transitions when no event is pending.
 struct LidState {

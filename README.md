@@ -10,6 +10,9 @@ Sensor Nodes → ESP-NOW → Gateway → MQTT/TLS → ThingsBoard
 - `gateway/` รับข้อมูลหลาย Node, อ่าน DHT/MPU-6050 และส่งข้อมูลขึ้น ThingsBoard
 - `shared/protocol.h` กำหนดรูปแบบข้อมูล, ACK และ CRC ให้ทั้งสองฝั่งใช้ตรงกัน
 - `platformio.ini` เลือก build Node หรือ Gateway จาก root repo
+- `AI/` สคริปต์ฝึก Random Forest 2 ตัว และ `model_manifest.json` (SHA-256 ของไฟล์โมเดลที่ฝังใน Gateway)
+- `tests/` host tests (CRC, dedup, state machine, config, features) และ `tools/` ตัวตรวจ TLS ที่ไม่ publish telemetry
+- `tp.json` Dashboard ของ ThingsBoard นำเข้าผ่านหน้า Dashboards; การแจ้งเตือนอีเมลตั้งใน ThingsBoard Notification center และส่งผ่าน Resend (SMTP) ที่ฝั่งเซิร์ฟเวอร์ ไม่เก็บ credential ใน repo
 
 ## ใช้งาน
 
@@ -27,6 +30,20 @@ pio run -e gateway
 ไฟล์ `config.h` เป็นค่าของเครื่องนี้และไม่ขึ้น Git; แชร์เฉพาะ `config.example.h`
 
 ยังเป็นต้นแบบ: ใช้ RAM buffer และ ESP-NOW ยังไม่เข้ารหัส Gateway รวม RF กล่องและ motion ของเพื่อนแล้ว แต่ยังต้องตรวจ PC/ESP32 parity และทดสอบกับข้อมูลใหม่ ผลนี้ยังไม่ใช่การรับรองความสดสินค้า
+
+## หลักฐาน Embedded Depth (E1, E2, E4, E5, E7)
+
+โค้ดแต่ละส่วนมี comment ภาษาอังกฤษกำกับก่อนบล็อก เช่น `// [E2 Interrupt]` ค้นได้ด้วย `grep -rn "// \[E" node gateway shared` เลขบรรทัดอ้างอิงตามไฟล์ใน commit ที่ส่งงาน
+
+| ข้อ | สิ่งที่ทำ | ตำแหน่งในโค้ด |
+|---|---|---|
+| E1 RTOS | Node 4 tasks, Gateway 5 tasks, กำหนด core/priority/stack, สื่อสารผ่าน Queue และ mutex, log stack ทุก 30 s | `node/src/main.cpp` 90, 211–246, 248–293, 295–309, 396–411, 423–431, 473–477; `gateway/src/main.cpp` 110, 360–419, 572–668, 670–680, 682–707, 723–778, 784–788, 839–845; `shared/rtos_tasks.h` |
+| E2 Interrupt | ISR ของ LDR (GPIO CHANGE) ส่ง event เข้า Queue, LidControlTask debounce, นับครั้งและเวลาเปิดฝา, สั่งพัดลม OFF | `node/src/main.cpp` 130–143 (ISR), 160–186 (debounce), 248–293, 463–471 (attachInterrupt); `shared/lid_state.h` 4–50 |
+| E4 Reliable communication | CRC16 + bootId/seq, ACK/BUSY, retry สูงสุด 4 ครั้ง, ring buffer Node 16 samples, dedup และ queue 64 samples/Node ที่ Gateway, ส่ง MQTT QoS 1 แล้วลบเมื่อได้ PUBACK | `shared/protocol.h` 17–69; `shared/delivery.h` 5–86; `node/src/main.cpp` 197–209, 321–343, 345–394; `gateway/src/main.cpp` 224–294, 456–468, 615–663 |
+| E5 Security | MQTT over TLS ตรวจ CA และ hostname, ไม่มี insecure/plaintext fallback, รอ SNTP ก่อน TLS, ตรวจ config และ parse CA PEM, credential อยู่ใน `config.h` ที่ git ignore, Gitleaks ใน CI | `gateway/src/main.cpp` 132–141, 580–614, 792–800, 830–838; `shared/cloud_security.h` 5–67; `gateway/include/settings.h`; `.gitignore`; `.github/workflows/secret-scan.yml` |
+| E7 On-device AI | Random Forest 2 ตัวรันบน ESP32-S3 ของ Gateway: ความเสี่ยงสินค้าต่อกล่อง (8 features) และ motion/shock จาก MPU-6050 (7 features) | `gateway/src/main.cpp` 143–155, 340–419, 421–449, 723–778; `gateway/include/ai_features.h` 11–123; `gateway/include/coldbox_rf_model.h`, `gateway_shock_model.h`; `AI/` |
+
+E3, E6 และ E8 ไม่ได้เลือกทำ
 
 ## FreeRTOS / E1
 
@@ -178,6 +195,8 @@ Host tests/เครื่องมือ Windows ไม่ใช่หลัก
 - Motion class: 0 Still / 1 Motion / 2 Shock; นับ shock_count เมื่อผล RF เปลี่ยนเข้า class 2, ไม่ใช่ตั้ง threshold g เพื่อจำแนกแทนโมเดล
 - เพิ่ม vehicle_motion_class, vehicle_motion_valid, vehicle_peak_g, vehicle_shock_source, vehicle_shock_infer_us และ shock_ai_queue_dropped; peak คือค่าสูงสุดของหน้าต่างที่ประมวลผลตั้งแต่ snapshot ที่เข้าคิวได้ครั้งก่อน ไม่ใช่ค่า peak ของแต่ละกล่อง และอาจพลาดแรงสั้นกว่าการสุ่มตัวอย่าง
 - Node firmware, protocol v2, local fan rules, E2 interrupt, E4 buffer/PUBACK และ E5 certificate verification ใช้ของ main ต่อไป
+
+ผลประเมินในรายงาน (หัวข้อ 4.2): โมเดลกล่อง accuracy 98 % และโมเดล motion/shock 96 % บนชุดทดสอบที่แบ่งตามลำดับเวลา 80/20 ยังไม่ใช่ parity ระหว่าง sklearn กับ ESP32 และยังไม่ใช่ผลบนข้อมูลถนนจริง
 
 ทดสอบ: `tests/test_ai_features.cpp` ตรวจ features, ทศนิยม, baseline, ช่องว่างเวลา, event latch และ smoke โมเดลจริง; CI ตรวจ hash ของ artifacts ด้วย ผลเหล่านี้ยังไม่ใช่ sklearn-vs-ESP32 parity หรือความแม่นยำบนข้อมูลใหม่
 
