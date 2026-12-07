@@ -17,6 +17,8 @@
 #include <time.h>
 #include "../include/settings.h"
 #include "../include/coldbox_rf_model.h"
+#include "../include/gateway_shock_model.h"
+#include "../include/ai_features.h"
 #include "protocol.h"
 #include "rtos_tasks.h"
 #include "delivery.h"
@@ -48,11 +50,7 @@ struct PendingSample {
 struct AiWork { uint8_t slot; Telemetry reading; };
 struct AiHistory {
   uint32_t bootId = 0;
-  float tempHistory[30] = {};
-  uint8_t tempHistCount = 0, tempHistIdx = 0;
-  float gasSum = 0.0f;
-  uint8_t gasSamples = 0;
-  float gasBaseline = 0.0f;
+  ColdBoxAI::NodeFeatureWindow window;
   uint32_t lastInferUs = 0;
 };
 struct NodeState {
@@ -82,6 +80,11 @@ struct PublishWork {
 struct VehicleState {
   float tempC = NAN, rh = NAN;
   uint32_t shockCount = 0;
+  uint32_t mpuGeneration = 0, lastShockInferUs = 0;
+  int64_t motionSampleUs = 0;
+  float intervalPeakG = NAN;
+  uint8_t motionClass = ColdBoxAI::UNKNOWN;
+  bool motionReady = false;
   bool dhtOk = false, mpuOk = false, shock = false;
 };
 
@@ -98,15 +101,15 @@ uint32_t rxDropped = 0;
 
 NodeState nodes[MAX_NODES];
 VehicleState vehicle;
-QueueHandle_t rxQueue = nullptr, aiQueue = nullptr;
+QueueHandle_t rxQueue = nullptr, aiQueue = nullptr, shockQueue = nullptr;
 TaskHandle_t radioHandle = nullptr, vehicleHandle = nullptr;
-TaskHandle_t aiHandle = nullptr, cloudHandle = nullptr;
+TaskHandle_t aiHandle = nullptr, cloudHandle = nullptr, mpuHandle = nullptr;
+uint32_t shockAiDropped = 0;
 SemaphoreHandle_t stateMutex = nullptr;
 WiFiClientSecure secureClient;
 MQTTClient tb(1024);
 DHTesp vehicleDht;
-uint32_t lastDht = 0, lastMpu = 0, lastVehicleLog = 0;
-bool lastShock = false;
+uint32_t lastDht = 0, lastVehicleLog = 0;
 bool cloudConfigured = false;
 
 EventGroupHandle_t cloudEvents = nullptr;
@@ -130,53 +133,22 @@ bool validCaCertificate(const char *pem) {
 uint8_t updateAndPredictRisk(AiHistory &n, const Telemetry &p) {
   n.lastInferUs = 0;
   if (!(p.flags & PRODUCT_OK) || !(p.flags & AIR_OK)) return RISK_UNKNOWN;
+  float features[ColdBoxAI::NODE_FEATURE_COUNT];
+  if (!n.window.push(p.productCenti / 100.0f, p.airCenti / 100.0f,
+      p.rhCenti / 100.0f, p.gasRaw, (p.flags & LID_OPEN) != 0,
+      p.lidTotalMs, p.uptimeMs, features)) return RISK_UNKNOWN;
+  const int64_t started = esp_timer_get_time();
+  const int32_t prediction = coldbox_rf_predict(features, ColdBoxAI::NODE_FEATURE_COUNT);
+  n.lastInferUs = (uint32_t)(esp_timer_get_time() - started);
+  return prediction >= 0 && prediction <= 2 ? (uint8_t)prediction : RISK_UNKNOWN;
+}
 
-  const float productTempC = p.productCenti / 100.0f;
-  const float boxAirTempC = p.airCenti / 100.0f;
-  const float boxRhPct = p.rhCenti / 100.0f;
-  const float gasRaw = (float)p.gasRaw;
+const char *riskName(uint8_t risk) {
+  return risk == 0 ? "Normal" : risk == 1 ? "Watch" : risk == 2 ? "High" : "Unavailable";
+}
 
-  // เก็บค่าเฉลี่ย 60 วินาทีแรกเป็น baseline ของ MQ-135 ในกล่องนั้น
-  if (n.gasSamples < 60) {
-    n.gasSum += gasRaw;
-    n.gasSamples++;
-    n.gasBaseline = n.gasSum / n.gasSamples;
-  }
-  const float gasRatio = (n.gasBaseline > 1.0f) ? ((gasRaw - n.gasBaseline) / n.gasBaseline) : 0.0f;
-
-  // อัปเดต Ring Buffer อุณหภูมิย้อนหลัง 30 วินาที
-  float oldestTemp = (n.tempHistCount < 30) ? n.tempHistory[0] : n.tempHistory[n.tempHistIdx];
-  if (n.tempHistCount == 0) oldestTemp = productTempC;
-
-  n.tempHistory[n.tempHistIdx] = productTempC;
-  n.tempHistIdx = (n.tempHistIdx + 1) % 30;
-  if (n.tempHistCount < 30) n.tempHistCount++;
-
-  float sumTemp = 0.0f;
-  for (uint8_t i = 0; i < n.tempHistCount; ++i) {
-    sumTemp += n.tempHistory[i];
-  }
-  const float tempRollingMean30s = sumTemp / n.tempHistCount;
-  const float tempDiff30s = (n.tempHistCount == 30) ? (productTempC - oldestTemp) : 0.0f;
-
-  // เรียงลำดับ Feature 8 ตัวในรูปแบบ int16_t ให้ตรงกับ coldbox_rf_model.h
-  int16_t features[8] = {
-    (int16_t)roundf(productTempC),
-    (int16_t)roundf(boxAirTempC),
-    (int16_t)roundf(boxRhPct),
-    (int16_t)roundf(gasRatio),
-    (int16_t)roundf(tempRollingMean30s),
-    (int16_t)roundf(tempDiff30s),
-    (int16_t)((p.flags & LID_OPEN) ? 1 : 0),
-    (int16_t)(p.lidTotalMs / 1000)
-  };
-
-  const int64_t t0 = esp_timer_get_time();
-  const int32_t pred = coldbox_rf_predict(features, 8);
-  n.lastInferUs = (uint32_t)(esp_timer_get_time() - t0);
-
-  if (pred < 0 || pred > 2) return RISK_UNKNOWN;
-  return (uint8_t)pred;
+const char *motionName(uint8_t motion) {
+  return motion == 0 ? "Still" : motion == 1 ? "Motion" : motion == 2 ? "Shock" : "Unavailable";
 }
 
 void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
@@ -319,60 +291,141 @@ void checkOffline(uint32_t now) {
   for (size_t i = 0; i < count; ++i) Serial.printf("node=%u offline\n", offline[i]);
 }
 
+// DHT and replay snapshots run separately from the 50 Hz MPU acquisition task.
 void readVehicle(uint32_t now) {
-  VehicleState next;
-  xSemaphoreTake(stateMutex, portMAX_DELAY);
-  next = vehicle;
-  xSemaphoreGive(stateMutex);
   if (!lastDht || now - lastDht >= 2200) {
     lastDht = now;
+    float temp = NAN, rh = NAN;
+    bool ok = false;
 #if SIMULATED_VEHICLE_SENSORS
-    next.tempC = 29.0f;
-    next.rh = 65.0f;
-    next.dhtOk = true;
+    temp = 29.0f; rh = 65.0f; ok = true;
 #else
     const TempAndHumidity air = vehicleDht.getTempAndHumidity();
-    const int dhtStatus = vehicleDht.getStatus();
-    next.dhtOk = isfinite(air.temperature) && isfinite(air.humidity) &&
-                 air.humidity >= 0 && air.humidity <= 100 &&
-                 dhtStatus == DHTesp::ERROR_NONE;
-    Serial.printf("[Vehicle DHT] pin=%d raw_temp_c=%.4f raw_rh_pct=%.4f status=%d (%s) valid=%d\n",
-                  VEHICLE_DHT_PIN, air.temperature, air.humidity, dhtStatus,
-                  vehicleDht.getStatusString(), next.dhtOk);
-    next.tempC = next.dhtOk ? air.temperature : NAN;
-    next.rh = next.dhtOk ? air.humidity : NAN;
+    ok = isfinite(air.temperature) && isfinite(air.humidity) &&
+         air.humidity >= 0 && air.humidity <= 100 && vehicleDht.getStatus() == DHTesp::ERROR_NONE;
+    if (ok) { temp = air.temperature; rh = air.humidity; }
 #endif
+    xSemaphoreTake(stateMutex, portMAX_DELAY);
+    vehicle.tempC = temp; vehicle.rh = rh; vehicle.dhtOk = ok;
+    xSemaphoreGive(stateMutex);
   }
-  if (now - lastMpu >= 200) {
-    lastMpu = now;
-#if SIMULATED_VEHICLE_SENSORS
-    next.mpuOk = true;
-#else
-    Wire.beginTransmission(0x68);
-    Wire.write(0x3B);
-    next.mpuOk = Wire.endTransmission(false) == 0 &&
-                 Wire.requestFrom((uint8_t)0x68, (uint8_t)6) == 6;
-    if (next.mpuOk) {
-      const int16_t x = (Wire.read() << 8) | Wire.read();
-      const int16_t y = (Wire.read() << 8) | Wire.read();
-      const int16_t z = (Wire.read() << 8) | Wire.read();
-      const float g = sqrtf((float)x*x + (float)y*y + (float)z*z) / 16384.0f;
-      const bool shock = fabsf(g - 1.0f) > 0.8f;
-      if (shock && !lastShock) { ++next.shockCount; next.shock = true; }
-      lastShock = shock;
-    }
-#endif
-  }
-  xSemaphoreTake(stateMutex, portMAX_DELAY);
-  next.shock = vehicle.shock || next.shockCount != vehicle.shockCount;
-  vehicle = next;
-  xSemaphoreGive(stateMutex);
   if (now - lastVehicleLog >= 5000) {
     lastVehicleLog = now;
-    Serial.printf("vehicle air=%.2f RH=%.1f Wi-Fi=%d channel=%u\n",
-                  next.tempC, next.rh, WiFi.status() == WL_CONNECTED,
-                  WiFi.channel());
+    VehicleState copy;
+    xSemaphoreTake(stateMutex, portMAX_DELAY);
+    copy = vehicle;
+    xSemaphoreGive(stateMutex);
+    Serial.printf("vehicle air=%.2f RH=%.1f motion=%s shock_count=%lu infer_us=%lu\n",
+        copy.tempC, copy.rh, motionName(copy.motionReady ? copy.motionClass : ColdBoxAI::UNKNOWN),
+        (unsigned long)copy.shockCount, (unsigned long)copy.lastShockInferUs);
   }
+}
+
+bool initGatewayMpu() {
+  Wire.beginTransmission(0x68); Wire.write(0x75);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)0x68, (uint8_t)1) != 1) return false;
+  if ((Wire.read() & 0x7e) != 0x68) return false;
+  Wire.beginTransmission(0x68); Wire.write(0x6B); Wire.write(0);
+  if (Wire.endTransmission() != 0) return false;
+  // Match collector: DLPF 44/42 Hz, 200 Hz internal output, polled at 50 Hz.
+  const uint8_t regs[] = {0x1A, 0x19, 0x1B, 0x1C};
+  const uint8_t vals[] = {3, 4, 0x08, 0x10}; // +/-500 dps and +/-8 g.
+  for (size_t i = 0; i < 4; ++i) {
+    Wire.beginTransmission(0x68); Wire.write(regs[i]); Wire.write(vals[i]);
+    if (Wire.endTransmission() != 0) return false;
+  }
+  Wire.beginTransmission(0x68); Wire.write(0x1B);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)0x68, (uint8_t)2) != 2) return false;
+  const uint8_t gyro = Wire.read(), accel = Wire.read();
+  return (gyro & 0x18) == 0x08 && (accel & 0x18) == 0x10;
+}
+
+void mpuTask(void *) {
+  // This task exclusively owns Wire and the raw-sample ring buffer.
+  static ColdBoxAI::ShockFeatureWindow window;
+  TickType_t wake = xTaskGetTickCount();
+#if !SIMULATED_VEHICLE_SENSORS
+  bool initialized = false;
+  uint32_t lastInit = 0;
+  Wire.begin(MPU_SDA_PIN, MPU_SCL_PIN, 400000);
+  Wire.setTimeOut(10);
+#endif
+  for (;;) {
+    bool ok = false;
+    float norm = NAN, gyroMagnitude = NAN;
+#if SIMULATED_VEHICLE_SENSORS
+    ok = true; norm = 1.0f; gyroMagnitude = 0.0f;
+#else
+    if (!initialized && (!lastInit || millis() - lastInit >= 1000)) {
+      lastInit = millis(); initialized = initGatewayMpu();
+    }
+    if (initialized) {
+      Wire.beginTransmission(0x68); Wire.write(0x3B);
+      ok = Wire.endTransmission(false) == 0 && Wire.requestFrom((uint8_t)0x68, (uint8_t)14) == 14;
+      if (ok) {
+        int16_t raw[7];
+        for (size_t i = 0; i < 7; ++i) {
+          const uint8_t hi = Wire.read(), lo = Wire.read(); raw[i] = (int16_t)((hi << 8) | lo);
+        }
+        for (size_t i = 0; i < 7; ++i) if (i != 3 && (raw[i] >= 32760 || raw[i] <= -32760)) ok = false;
+        const float ax = raw[0] / 4096.0f, ay = raw[1] / 4096.0f, az = raw[2] / 4096.0f;
+        const float gx = raw[4] / 65.5f, gy = raw[5] / 65.5f, gz = raw[6] / 65.5f;
+        norm = sqrtf(ax*ax + ay*ay + az*az); gyroMagnitude = sqrtf(gx*gx + gy*gy + gz*gz);
+      }
+      if (!ok) initialized = false;
+    }
+#endif
+    ColdBoxAI::ShockFeatures work;
+    bool ready = false;
+    if (ok) ready = window.push(norm, gyroMagnitude, esp_timer_get_time(), work);
+    else window.reset();
+    xSemaphoreTake(stateMutex, portMAX_DELAY);
+    if (vehicle.mpuGeneration != window.generation() || !ok) {
+      vehicle.motionReady = false; vehicle.motionClass = ColdBoxAI::UNKNOWN;
+    }
+    vehicle.mpuGeneration = window.generation(); vehicle.mpuOk = ok;
+    xSemaphoreGive(stateMutex);
+    if (ready && xQueueSend(shockQueue, &work, 0) != pdTRUE) {
+      // Do not bridge dropped feature windows into one apparently continuous event.
+      window.reset();
+      xSemaphoreTake(stateMutex, portMAX_DELAY);
+      ++shockAiDropped; vehicle.mpuGeneration = window.generation();
+      vehicle.motionReady = false; vehicle.motionClass = ColdBoxAI::UNKNOWN;
+      xSemaphoreGive(stateMutex);
+    }
+    // Never take a burst of catch-up samples after a missed acquisition deadline.
+    if ((TickType_t)(xTaskGetTickCount() - wake) >= pdMS_TO_TICKS(20)) wake = xTaskGetTickCount();
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
+  }
+}
+
+void processShockAI() {
+  static ColdBoxAI::ShockEventLatch events;
+  ColdBoxAI::ShockFeatures work;
+  if (xQueueReceive(shockQueue, &work, 0) != pdTRUE) return;
+  const int64_t started = esp_timer_get_time();
+  const int32_t result = gateway_shock_predict(work.values, ColdBoxAI::SHOCK_FEATURE_COUNT);
+  const uint32_t elapsed = (uint32_t)(esp_timer_get_time() - started);
+  const bool valid = result >= 0 && result <= 2;
+  bool event = false;
+  uint32_t count = 0;
+  xSemaphoreTake(stateMutex, portMAX_DELAY);
+  // Reject results from a disconnected/reinitialized sensor or a stale AI queue.
+  if (vehicle.mpuOk && vehicle.mpuGeneration == work.generation &&
+      esp_timer_get_time() - work.sampleUs <= 250000) {
+    vehicle.motionReady = valid;
+    vehicle.motionClass = valid ? (uint8_t)result : ColdBoxAI::UNKNOWN;
+    vehicle.motionSampleUs = work.sampleUs; vehicle.lastShockInferUs = elapsed;
+    if (valid) {
+      vehicle.intervalPeakG = isfinite(vehicle.intervalPeakG) ? fmaxf(vehicle.intervalPeakG, work.values[2]) : work.values[2];
+      event = events.update((uint8_t)result, work.generation);
+      if (event) { ++vehicle.shockCount; vehicle.shock = true; }
+    } else events.update(ColdBoxAI::UNKNOWN, work.generation);
+    count = vehicle.shockCount;
+  }
+  xSemaphoreGive(stateMutex);
+  if (event) Serial.printf("[SHOCK] count=%lu peak_g=%.2f infer_us=%lu\n",
+      (unsigned long)count, work.values[2], (unsigned long)elapsed);
 }
 
 void numberOrNull(char *out, size_t size, bool ok, float value, int decimals) {
@@ -454,34 +507,41 @@ bool publishNodeStatus(size_t slot) {
 }
 
 bool publishVehicle(const PendingVehicle &sample) {
-  char temp[24], rh[24], payload[512];
+  char temp[24], rh[24], motion[12], peak[24], payload[768];
   const auto &copy = sample.reading;
   numberOrNull(temp, sizeof(temp), copy.dhtOk, copy.tempC, 2);
   numberOrNull(rh, sizeof(rh), copy.dhtOk, copy.rh, 1);
+  numberOrNull(peak, sizeof(peak), isfinite(copy.intervalPeakG), copy.intervalPeakG, 3);
+  if (copy.motionReady) snprintf(motion, sizeof(motion), "%u", copy.motionClass);
+  else snprintf(motion, sizeof(motion), "null");
   const int len = snprintf(payload, sizeof(payload),
       "{\"ts\":%lld,\"values\":{\"vehicle_seq\":%lu,\"vehicle_temp_c\":%s,\"vehicle_rh_pct\":%s,"
       "\"vehicle_shock\":%s,\"vehicle_shock_count\":%lu,"
+      "\"vehicle_motion_class\":%s,\"vehicle_motion_valid\":%s,\"vehicle_peak_g\":%s,"
+      "\"vehicle_shock_source\":\"%s\",\"vehicle_shock_infer_us\":%lu,"
       "\"vehicle_dht_ok\":%s,\"vehicle_mpu_ok\":%s}}",
       (long long)sample.unixMs, (unsigned long)sample.seq, temp, rh,
-      copy.shock ? "true" : "false", (unsigned long)copy.shockCount,
+      copy.shock ? "true" : "false", (unsigned long)copy.shockCount, motion,
+      copy.motionReady ? "true" : "false", peak, copy.motionReady ? "rf_mcu" : "rf_unavailable",
+      (unsigned long)copy.lastShockInferUs,
       copy.dhtOk ? "true" : "false", copy.mpuOk ? "true" : "false");
   return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_SELF_TOPIC, payload);
 }
 
 bool publishGatewayStatus() {
   size_t backlog = 0, active = 0;
-  uint32_t drops = 0, rxDrops = 0;
+  uint32_t drops = 0, rxDrops = 0, shockDrops = 0;
   xSemaphoreTake(stateMutex, portMAX_DELAY);
-  backlog = vehiclePending.size(); drops = vehicleDropped;
+  backlog = vehiclePending.size(); drops = vehicleDropped; shockDrops = shockAiDropped;
   for (const auto &n : nodes) if (n.id) ++active;
   xSemaphoreGive(stateMutex);
   portENTER_CRITICAL(&rxStatsLock); rxDrops = rxDropped; portEXIT_CRITICAL(&rxStatsLock);
   char payload[320];
   const int len = snprintf(payload, sizeof(payload),
       "{\"ts\":%lld,\"values\":{\"vehicle_backlog\":%u,\"vehicle_dropped\":%lu,"
-      "\"rx_queue_dropped\":%lu,\"registered_nodes\":%u,\"protocol_version\":%u}}",
+      "\"rx_queue_dropped\":%lu,\"registered_nodes\":%u,\"protocol_version\":%u,\"shock_ai_queue_dropped\":%lu}}",
       (long long)epochAnchor.toUnixMs(esp_timer_get_time() / 1000), (unsigned)backlog,
-      (unsigned long)drops, (unsigned long)rxDrops, (unsigned)active, VERSION);
+      (unsigned long)drops, (unsigned long)rxDrops, (unsigned)active, VERSION, (unsigned long)shockDrops);
   return len > 0 && len < (int)sizeof(payload) && publishConfirmed(TB_SELF_TOPIC, payload);
 }
 
@@ -599,9 +659,15 @@ void vehicleTask(void *) {
       PendingVehicle sample;
       sample.sampleMonoMs = esp_timer_get_time() / 1000;
       xSemaphoreTake(stateMutex, portMAX_DELAY);
+      if (!vehicle.mpuOk || esp_timer_get_time() - vehicle.motionSampleUs > 250000) {
+        vehicle.motionReady = false; vehicle.motionClass = ColdBoxAI::UNKNOWN;
+      }
       sample.reading = vehicle; sample.seq = ++vehicleSeq;
       if (!vehiclePending.push(sample)) ++vehicleDropped;
-      else vehicle.shock = false; // Latch is cleared only after entering the replay queue.
+      else {
+        // Retain events/maximum peak across MQTT outages until accepted by replay.
+        vehicle.shock = false; vehicle.intervalPeakG = NAN;
+      }
       xSemaphoreGive(stateMutex);
     }
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
@@ -626,8 +692,9 @@ void aiTask(void *) {
   static AiHistory history[MAX_NODES];
   uint32_t lastStats = millis(), lastDeliveryLog = millis();
   for (;;) {
+    processShockAI();
     AiWork work;
-    if (xQueueReceive(aiQueue, &work, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (xQueueReceive(aiQueue, &work, pdMS_TO_TICKS(10)) == pdTRUE) {
       AiHistory &h = history[work.slot];
       if (h.bootId != work.reading.bootId) {
         h = AiHistory{};
@@ -647,14 +714,14 @@ void aiTask(void *) {
       if (n.last.bootId == work.reading.bootId && n.last.seq == work.reading.seq) {
         n.currentRisk = risk;
         n.lastInferUs = h.lastInferUs;
-        }
+      }
       xSemaphoreGive(stateMutex);
       const Telemetry &p = work.reading;
       if (p.seq % 8 == 1)
-        Serial.printf("RX node=%u seq=%lu near=%.2f fan=%d rf_risk=%u infer_us=%lu"
+        Serial.printf("RX node=%u seq=%lu near=%.2f fan=%d rf_risk=%s infer_us=%lu"
             " | Lid=%s | Opened count=%lu | Open total=%lu.%03lus (node since boot)\n",
             p.nodeId, (unsigned long)p.seq, p.productCenti / 100.0f,
-            !!(p.flags & FAN_ON), (unsigned)risk, (unsigned long)h.lastInferUs,
+            !!(p.flags & FAN_ON), riskName(risk), (unsigned long)h.lastInferUs,
             p.flags & LID_OPEN ? "OPEN" : "CLOSED", (unsigned long)p.lidCount,
             (unsigned long)(p.lidTotalMs / 1000), (unsigned long)(p.lidTotalMs % 1000));
     }
@@ -666,6 +733,7 @@ void aiTask(void *) {
       lastStats = millis();
       logTaskStack("NodeDataTask", radioHandle);
       logTaskStack("VehicleSensorTask", vehicleHandle);
+      logTaskStack("MpuSampleTask", mpuHandle);
       logTaskStack("AITask", aiHandle);
       logTaskStack("CloudTask", cloudHandle);
     }
@@ -681,7 +749,8 @@ void setup() {
   stateMutex = xSemaphoreCreateMutex();
   rxQueue = xQueueCreate(32, sizeof(RxFrame));
   aiQueue = xQueueCreate(32, sizeof(AiWork));
-  if (!stateMutex || !rxQueue || !aiQueue) { Serial.println("Queue/mutex allocation failed"); return; }
+  shockQueue = xQueueCreate(8, sizeof(ColdBoxAI::ShockFeatures));
+  if (!stateMutex || !rxQueue || !aiQueue || !shockQueue) { Serial.println("Queue/mutex allocation failed"); return; }
   cloudEvents = xEventGroupCreate();
   if (!cloudEvents) abort();
   const CloudConfigError configError = validateCloudConfig(PROJECT_ID, WIFI_SSID, WIFI_PASSWORD,
@@ -717,11 +786,7 @@ void setup() {
   }
 #if !SIMULATED_VEHICLE_SENSORS
   vehicleDht.setup(VEHICLE_DHT_PIN, VEHICLE_DHT_MODEL);
-  Wire.begin(MPU_SDA_PIN, MPU_SCL_PIN);
-  Wire.beginTransmission(0x68);
-  Wire.write(0x6B);
-  Wire.write(0);
-  Serial.printf("MPU-6050 wake result=%u\n", Wire.endTransmission());
+  // MPU initialization/recovery and all Wire access belong to MpuSampleTask.
 #endif
   Serial.printf("Vehicle sensors: %s; DHT model=%d\n",
       SIMULATED_VEHICLE_SENSORS ? "SIMULATED" : "REAL", (int)VEHICLE_DHT_MODEL);
@@ -734,7 +799,9 @@ void setup() {
     tb.setOptions(30, true, 5000);
   } else Serial.println("[E5] Cloud disabled; ESP-NOW/local tasks remain active");
   startTaskChecked(radioTask, "NodeDataTask", 4096, 3, &radioHandle, 0);
-  startTaskChecked(vehicleTask, "VehicleSensorTask", 4096, 2, &vehicleHandle, 1);
+  startTaskChecked(mpuTask, "MpuSampleTask", 4096, 2, &mpuHandle, 1);
+  startTaskChecked(vehicleTask, "VehicleSensorTask", 4096, 1, &vehicleHandle, 1);
+  Serial.println("[E7] Friend models 786d927: box=25 trees/8 floats; motion=20 trees/7 floats; Gateway only");
   startTaskChecked(aiTask, "AITask", 8192, 1, &aiHandle, 1);
   startTaskChecked(cloudTask, "CloudTask", 8192, 1, &cloudHandle, 0);
 }

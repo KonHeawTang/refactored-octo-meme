@@ -5,3 +5,7 @@
 *.md text eol=lf
 *.yml text eol=lf
 *.ini text eol=lf
+
+# Preserve generated friend-model bytes and ignore their generated trailing spaces.
+gateway/include/coldbox_rf_model.h -text whitespace=-blank-at-eol
+gateway/include/gateway_shock_model.h -text whitespace=-blank-at-eol

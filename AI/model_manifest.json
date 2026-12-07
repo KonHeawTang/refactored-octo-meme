@@ -1,0 +1,14 @@
+{
+  "source_commit": "786d92775b9f030031a6aa191fe9e6ed5af53a95",
+  "inference_device": "gateway_only",
+  "models": {
+    "coldbox_rf_model.h": {
+      "sha256": "5cfee46f6c822a42954aea95d9ff15ab1babd31b8725063746f5e81eaf24eb1a",
+      "unchanged_from_friend": true
+    },
+    "gateway_shock_model.h": {
+      "sha256": "714a1a39218c3d534237c11721ae4839ba74e94f8e6b80a8565b9362d1477400",
+      "unchanged_from_friend": true
+    }
+  }
+}
