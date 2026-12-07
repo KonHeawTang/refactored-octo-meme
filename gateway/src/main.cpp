@@ -13,6 +13,7 @@
 #include <time.h>
 #include "../include/settings.h"
 #include "../include/coldbox_rf_model.h"
+#include "../include/gateway_shock_model.h"
 #include "protocol.h"
 
 using namespace ColdBox;
@@ -25,6 +26,9 @@ constexpr uint32_t CLOUD_PERIOD_MS = 1000;
 constexpr char TB_CONNECT_TOPIC[] = "v1/gateway/connect";
 constexpr char TB_TELEMETRY_TOPIC[] = "v1/gateway/telemetry";
 constexpr char TB_SELF_TOPIC[] = "v1/devices/me/telemetry";
+
+constexpr size_t SHOCK_WIN_SIZE = 25;
+constexpr size_t SHOCK_STRIDE = 10;
 
 struct RxFrame { uint8_t mac[6]; Telemetry p; };
 struct NodeState {
@@ -41,7 +45,6 @@ struct NodeState {
   bool online = false;
   bool announced = false;
 
-  // State สำหรับคำนวณ Feature ย้อนหลังให้ Random Forest
   float tempHistory[30] = {};
   uint8_t tempHistCount = 0;
   uint8_t tempHistIdx = 0;
@@ -64,21 +67,39 @@ struct PublishWork {
 };
 struct VehicleState {
   float tempC = NAN, rh = NAN;
+  float peakG = 1.0f;
   uint32_t shockCount = 0;
+  uint32_t lastShockInferUs = 0;
+  uint8_t motionClass = 0; // 0: นิ่ง, 1: เคลื่อนไหวปกติ, 2: กระแทกแรง (Shock)
   bool dhtOk = false, mpuOk = false, shock = false;
+};
+
+// Ring Buffer : MPU-6050 50 Hz
+struct ShockBuffer {
+  float normBuf[SHOCK_WIN_SIZE] = {};
+  float dynBuf[SHOCK_WIN_SIZE] = {};
+  float jerkBuf[SHOCK_WIN_SIZE] = {};
+  float gyroMagBuf[SHOCK_WIN_SIZE] = {};
+  size_t count = 0;
+  size_t writeIdx = 0;
+  size_t strideCounter = 0;
+  float prevNorm = 1.0f;
+  bool inShockEvent = false;
 };
 
 NodeState nodes[MAX_NODES];
 VehicleState vehicle;
+ShockBuffer shockBuf;
 QueueHandle_t rxQueue = nullptr;
 SemaphoreHandle_t stateMutex = nullptr;
 WiFiClientSecure secureClient;
 PubSubClient tb(secureClient);
 DHTesp vehicleDht;
 uint32_t lastDht = 0, lastMpu = 0, lastVehicleLog = 0;
-bool lastShock = false;
 bool cloudConfigured = false;
+bool mpuInitialized = false;
 
+// model 1 : node (ColdBox RF - 8 float features)
 uint8_t updateAndPredictRisk(NodeState &n, const Telemetry &p) {
   if (!(p.flags & PRODUCT_OK) || !(p.flags & AIR_OK)) {
     return 1;
@@ -89,7 +110,6 @@ uint8_t updateAndPredictRisk(NodeState &n, const Telemetry &p) {
   const float boxRhPct = p.rhCenti / 100.0f;
   const float gasRaw = (float)p.gasRaw;
 
-  // เก็บค่าเฉลี่ย 60 วินาทีแรกเป็น baseline ของ MQ-135 ในกล่องนั้น
   if (n.gasSamples < 60) {
     n.gasSum += gasRaw;
     n.gasSamples++;
@@ -97,7 +117,6 @@ uint8_t updateAndPredictRisk(NodeState &n, const Telemetry &p) {
   }
   const float gasRatio = (n.gasBaseline > 1.0f) ? ((gasRaw - n.gasBaseline) / n.gasBaseline) : 0.0f;
 
-  // อัปเดต Ring Buffer อุณหภูมิย้อนหลัง 30 วินาที
   float oldestTemp = (n.tempHistCount < 30) ? n.tempHistory[0] : n.tempHistory[n.tempHistIdx];
   if (n.tempHistCount == 0) oldestTemp = productTempC;
 
@@ -112,16 +131,15 @@ uint8_t updateAndPredictRisk(NodeState &n, const Telemetry &p) {
   const float tempRollingMean30s = sumTemp / n.tempHistCount;
   const float tempDiff30s = (n.tempHistCount == 30) ? (productTempC - oldestTemp) : 0.0f;
 
-  // เรียงลำดับ Feature 8 ตัวในรูปแบบ int16_t ให้ตรงกับ coldbox_rf_model.h
-  int16_t features[8] = {
-    (int16_t)roundf(productTempC),
-    (int16_t)roundf(boxAirTempC),
-    (int16_t)roundf(boxRhPct),
-    (int16_t)roundf(gasRatio),
-    (int16_t)roundf(tempRollingMean30s),
-    (int16_t)roundf(tempDiff30s),
-    (int16_t)((p.flags & LID_OPEN) ? 1 : 0),
-    (int16_t)(p.lidTotalMs / 1000)
+  float features[8] = {
+    productTempC,
+    boxAirTempC,
+    boxRhPct,
+    gasRatio,
+    tempRollingMean30s,
+    tempDiff30s,
+    (p.flags & LID_OPEN) ? 1.0f : 0.0f,
+    p.lidTotalMs / 1000.0f
   };
 
   const int64_t t0 = esp_timer_get_time();
@@ -131,6 +149,99 @@ uint8_t updateAndPredictRisk(NodeState &n, const Telemetry &p) {
   if (pred < 0) return 0;
   if (pred > 2) return 2;
   return (uint8_t)pred;
+}
+
+// model2 : Gateway (MPU-6050 50Hz - 7 float features)
+bool initGatewayMpu() {
+  Wire.beginTransmission(0x68);
+  Wire.write(0x75);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)0x68, (uint8_t)1) != 1) return false;
+  const uint8_t who = Wire.read();
+  if ((who & 0x7e) != 0x68) return false;
+
+  Wire.beginTransmission(0x68);
+  Wire.write(0x6B);
+  Wire.write(0);
+  if (Wire.endTransmission() != 0) return false;
+
+  const uint8_t regs[] = {0x1A, 0x19, 0x1B, 0x1C};
+  const uint8_t vals[] = {3, 4, 0x08, 0x10};
+  for (int i = 0; i < 4; ++i) {
+    Wire.beginTransmission(0x68);
+    Wire.write(regs[i]);
+    Wire.write(vals[i]);
+    if (Wire.endTransmission() != 0) return false;
+  }
+  return true;
+}
+
+void pushMpuSampleAndPredict(float norm, float gyroMag, VehicleState &next) {
+  const float dyn = fabsf(norm - 1.0f);
+  const float jerk = (shockBuf.count == 0) ? 0.0f : fabsf(norm - shockBuf.prevNorm);
+  shockBuf.prevNorm = norm;
+
+  shockBuf.normBuf[shockBuf.writeIdx] = norm;
+  shockBuf.dynBuf[shockBuf.writeIdx] = dyn;
+  shockBuf.jerkBuf[shockBuf.writeIdx] = jerk;
+  shockBuf.gyroMagBuf[shockBuf.writeIdx] = gyroMag;
+
+  shockBuf.writeIdx = (shockBuf.writeIdx + 1) % SHOCK_WIN_SIZE;
+  if (shockBuf.count < SHOCK_WIN_SIZE) shockBuf.count++;
+  shockBuf.strideCounter++;
+
+  if (shockBuf.count < SHOCK_WIN_SIZE || shockBuf.strideCounter < SHOCK_STRIDE) return;
+  shockBuf.strideCounter = 0;
+
+  float sumNorm = 0.0f, maxNorm = -1e9f, minNorm = 1e9f;
+  float maxDyn = 0.0f, maxJerk = 0.0f, sumGyroSq = 0.0f;
+
+  for (size_t i = 0; i < SHOCK_WIN_SIZE; ++i) {
+    const float v = shockBuf.normBuf[i];
+    sumNorm += v;
+    if (v > maxNorm) maxNorm = v;
+    if (v < minNorm) minNorm = v;
+    if (shockBuf.dynBuf[i] > maxDyn) maxDyn = shockBuf.dynBuf[i];
+    if (shockBuf.jerkBuf[i] > maxJerk) maxJerk = shockBuf.jerkBuf[i];
+    sumGyroSq += shockBuf.gyroMagBuf[i] * shockBuf.gyroMagBuf[i];
+  }
+
+  const float normMean = sumNorm / SHOCK_WIN_SIZE;
+  float varNorm = 0.0f;
+  for (size_t i = 0; i < SHOCK_WIN_SIZE; ++i) {
+    const float d = shockBuf.normBuf[i] - normMean;
+    varNorm += d * d;
+  }
+  const float normStd = sqrtf(varNorm / SHOCK_WIN_SIZE);
+  const float gyroRms = sqrtf(sumGyroSq / SHOCK_WIN_SIZE);
+
+  float features[7] = {
+    normMean,
+    normStd,
+    maxNorm,
+    minNorm,
+    maxDyn,
+    maxJerk,
+    gyroRms
+  };
+
+  const int64_t t0 = esp_timer_get_time();
+  int32_t pred = gateway_shock_predict(features, 7);
+  next.lastShockInferUs = (uint32_t)(esp_timer_get_time() - t0);
+
+  if (pred < 0) pred = 0;
+  if (pred > 2) pred = 2;
+  next.motionClass = (uint8_t)pred;
+  next.peakG = maxNorm;
+
+  const bool isShock = (pred == 2);
+  if (isShock && !shockBuf.inShockEvent) {
+    ++next.shockCount;
+    next.shock = true;
+    Serial.printf("[SHOCK EVENT] count=%lu peak_g=%.2f infer_us=%lu\n",
+                  (unsigned long)next.shockCount, next.peakG,
+                  (unsigned long)next.lastShockInferUs);
+  }
+  shockBuf.inShockEvent = isShock;
 }
 
 void onReceive(const uint8_t *mac, const uint8_t *data, int len) {
@@ -166,7 +277,7 @@ void sendAck(const uint8_t *mac, const Telemetry &p) {
   if (!esp_now_is_peer_exist(mac)) {
     esp_now_peer_info_t peer = {};
     memcpy(peer.peer_addr, mac, 6);
-    peer.channel = 0; // Current gateway Wi-Fi channel.
+    peer.channel = 0;
     peer.ifidx = WIFI_IF_STA;
     if (esp_now_add_peer(&peer) != ESP_OK) {
       Serial.println("Could not add node MAC for ACK");
@@ -249,15 +360,10 @@ void processRadio() {
     xSemaphoreGive(stateMutex);
     sendAck(f.mac, f.p);
     if (!duplicate && f.p.seq % 8 == 1)
-      Serial.printf(
-          "RX node=%u seq=%lu near=%.2f fan=%d rf_risk=%u infer_us=%lu"
-          " | Lid=%s | Opened count=%lu | Open total=%lu.%03lus (node since boot)\n",
-          f.p.nodeId, (unsigned long)f.p.seq, f.p.productCenti / 100.0f,
-          !!(f.p.flags & FAN_ON), (unsigned)latestRisk, (unsigned long)latestInferUs,
-          (f.p.flags & LID_OPEN) ? "OPEN" : "CLOSED",
-          (unsigned long)f.p.lidCount,
-          (unsigned long)(f.p.lidTotalMs / 1000),
-          (unsigned long)(f.p.lidTotalMs % 1000));
+      Serial.printf("RX node=%u seq=%lu near=%.2f fan=%d rf_risk=%u infer_us=%lu\n",
+                    f.p.nodeId, (unsigned long)f.p.seq,
+                    f.p.productCenti / 100.0f, !!(f.p.flags & FAN_ON),
+                    latestRisk, (unsigned long)latestInferUs);
   }
 }
 
@@ -278,6 +384,7 @@ void readVehicle(uint32_t now) {
   xSemaphoreTake(stateMutex, portMAX_DELAY);
   next = vehicle;
   xSemaphoreGive(stateMutex);
+
   if (!lastDht || now - lastDht >= 2200) {
     lastDht = now;
 #if SIMULATED_VEHICLE_SENSORS
@@ -290,41 +397,56 @@ void readVehicle(uint32_t now) {
     next.dhtOk = isfinite(air.temperature) && isfinite(air.humidity) &&
                  air.humidity >= 0 && air.humidity <= 100 &&
                  dhtStatus == DHTesp::ERROR_NONE;
-    Serial.printf("[Vehicle DHT] pin=%d raw_temp_c=%.4f raw_rh_pct=%.4f status=%d (%s) valid=%d\n",
-                  VEHICLE_DHT_PIN, air.temperature, air.humidity, dhtStatus,
-                  vehicleDht.getStatusString(), next.dhtOk);
     next.tempC = next.dhtOk ? air.temperature : NAN;
     next.rh = next.dhtOk ? air.humidity : NAN;
 #endif
   }
-  if (now - lastMpu >= 200) {
+
+  if (now - lastMpu >= 20) {
     lastMpu = now;
 #if SIMULATED_VEHICLE_SENSORS
     next.mpuOk = true;
+    pushMpuSampleAndPredict(1.0f, 0.0f, next);
 #else
+    if (!mpuInitialized) mpuInitialized = initGatewayMpu();
     Wire.beginTransmission(0x68);
     Wire.write(0x3B);
-    next.mpuOk = Wire.endTransmission(false) == 0 &&
-                 Wire.requestFrom((uint8_t)0x68, (uint8_t)6) == 6;
+    next.mpuOk = mpuInitialized &&
+                 Wire.endTransmission(false) == 0 &&
+                 Wire.requestFrom((uint8_t)0x68, (uint8_t)14) == 14;
     if (next.mpuOk) {
-      const int16_t x = (Wire.read() << 8) | Wire.read();
-      const int16_t y = (Wire.read() << 8) | Wire.read();
-      const int16_t z = (Wire.read() << 8) | Wire.read();
-      const float g = sqrtf((float)x*x + (float)y*y + (float)z*z) / 16384.0f;
-      const bool shock = fabsf(g - 1.0f) > 0.8f;
-      if (shock && !lastShock) { ++next.shockCount; next.shock = true; }
-      lastShock = shock;
+      int16_t raw[7];
+      for (int i = 0; i < 7; ++i) {
+        const uint8_t hi = Wire.read(), lo = Wire.read();
+        raw[i] = (int16_t)((hi << 8) | lo);
+      }
+      // ±8g -> 4096 LSB/g | ±500 dps -> 65.5 LSB/dps
+      const float ax = raw[0] / 4096.0f;
+      const float ay = raw[1] / 4096.0f;
+      const float az = raw[2] / 4096.0f;
+      const float norm = sqrtf(ax * ax + ay * ay + az * az);
+
+      const float gx = raw[4] / 65.5f;
+      const float gy = raw[5] / 65.5f;
+      const float gz = raw[6] / 65.5f;
+      const float gyroMag = sqrtf(gx * gx + gy * gy + gz * gz);
+
+      pushMpuSampleAndPredict(norm, gyroMag, next);
+    } else {
+      mpuInitialized = false;
     }
 #endif
   }
+
   xSemaphoreTake(stateMutex, portMAX_DELAY);
   vehicle = next;
   xSemaphoreGive(stateMutex);
+
   if (now - lastVehicleLog >= 5000) {
     lastVehicleLog = now;
-    Serial.printf("vehicle air=%.2f RH=%.1f Wi-Fi=%d channel=%u\n",
-                  next.tempC, next.rh, WiFi.status() == WL_CONNECTED,
-                  WiFi.channel());
+    Serial.printf("vehicle air=%.2f RH=%.1f motion=%u peak_g=%.2f shock_cnt=%lu\n",
+                  next.tempC, next.rh, next.motionClass, next.peakG,
+                  (unsigned long)next.shockCount);
   }
 }
 
@@ -371,14 +493,17 @@ void publishVehicle() {
   xSemaphoreTake(stateMutex, portMAX_DELAY);
   copy = vehicle;
   xSemaphoreGive(stateMutex);
-  char temp[24], rh[24], payload[240];
+  char temp[24], rh[24], payload[320];
   numberOrNull(temp, sizeof(temp), copy.dhtOk, copy.tempC, 2);
   numberOrNull(rh, sizeof(rh), copy.dhtOk, copy.rh, 1);
   snprintf(payload, sizeof(payload),
     "{\"vehicle_temp_c\":%s,\"vehicle_rh_pct\":%s,"
     "\"vehicle_shock\":%s,\"vehicle_shock_count\":%lu,"
+    "\"vehicle_motion_class\":%u,\"vehicle_peak_g\":%.3f,"
+    "\"vehicle_shock_source\":\"rf_mcu\","
     "\"vehicle_dht_ok\":%s,\"vehicle_mpu_ok\":%s}",
     temp, rh, copy.shock ? "true" : "false", (unsigned long)copy.shockCount,
+    copy.motionClass, copy.peakG,
     copy.dhtOk ? "true" : "false", copy.mpuOk ? "true" : "false");
   if (tb.publish(TB_SELF_TOPIC, payload) && copy.shock) {
     xSemaphoreTake(stateMutex, portMAX_DELAY);
@@ -451,7 +576,7 @@ void cloudTask(void *) {
               if (!work.id) break;
               if (!publishNode(work)) break;
               xSemaphoreTake(stateMutex, portMAX_DELAY);
-              NodeState &current = nodes[i];
+              NodeState ¤t = nodes[i];
               if (current.id == work.id) {
                 current.announced = true;
                 if (work.fromQueue && current.pendingCount) {
@@ -516,11 +641,9 @@ void setup() {
   }
 #if !SIMULATED_VEHICLE_SENSORS
   vehicleDht.setup(VEHICLE_DHT_PIN, DHTesp::DHT22);
-  Wire.begin(MPU_SDA_PIN, MPU_SCL_PIN);
-  Wire.beginTransmission(0x68);
-  Wire.write(0x6B);
-  Wire.write(0);
-  Serial.printf("MPU-6050 wake result=%u\n", Wire.endTransmission());
+  Wire.begin(MPU_SDA_PIN, MPU_SCL_PIN, 400000);
+  mpuInitialized = initGatewayMpu();
+  Serial.printf("MPU-6050 50Hz +-8g init=%d\n", mpuInitialized);
 #endif
   if (cloudConfigured) {
     secureClient.setCACert(TB_CA_PEM);
@@ -539,5 +662,5 @@ void loop() {
   const uint32_t now = millis();
   checkOffline(now);
   readVehicle(now);
-  delay(5);
+  delay(2);
 }
